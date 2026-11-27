@@ -22,7 +22,13 @@ from typing import List, Dict, Any, Optional, Tuple, Union
 
 import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.decomposition import TruncatedSVD
+try:
+    from sklearn.decomposition._truncated_svd import TruncatedSVD
+except Exception:
+    try:
+        from sklearn.decomposition import TruncatedSVD
+    except Exception:
+        TruncatedSVD = None
 
 try:
     import pandas as pd
@@ -159,12 +165,16 @@ class DocumentRecommender:
 
         # 2. Giảm chiều bằng TruncatedSVD (LSA)
         n_samples, n_feats = X_tfidf.shape
-        if self.n_components and self.n_components < min(n_samples, n_feats):
-            self.svd = TruncatedSVD(
-                n_components=self.n_components,
-                random_state=self.random_state,
-            )
-            self.X_reduced = self.svd.fit_transform(X_tfidf)
+        if self.n_components and self.n_components < min(n_samples, n_feats) and TruncatedSVD is not None:
+            try:
+                self.svd = TruncatedSVD(
+                    n_components=self.n_components,
+                    random_state=self.random_state,
+                )
+                self.X_reduced = self.svd.fit_transform(X_tfidf)
+            except Exception:
+                self.svd = None
+                self.X_reduced = X_tfidf.toarray()
         else:
             self.svd = None
             self.X_reduced = X_tfidf.toarray()
@@ -231,7 +241,7 @@ class DocumentRecommender:
         elif isinstance(interactions, list) and interactions and isinstance(interactions[0], dict):
             for item in interactions:
                 d_id = str(item.get("doc_id", ""))
-                action = item.get("action", "download")
+                action = item.get("action", item.get("action_type", "download"))
                 w = item.get("weight", IMPLICIT_WEIGHTS.get(action, 1.0))
                 liked_ids.append(d_id)
                 weights.append(float(w))
