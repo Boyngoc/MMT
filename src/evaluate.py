@@ -106,6 +106,44 @@ def catalog_coverage(all_recommended: Sequence[Sequence[int]], total_items: int,
     return len(unique_items) / float(total_items)
 
 
+def intra_list_diversity(
+    recommended: Sequence[int],
+    item_sim_matrix: np.ndarray,
+    item_id_to_idx: Mapping[int, int],
+    k: int = 10,
+) -> float:
+    """Compute Intra-List Diversity (ILD@K) = 1 - average pairwise similarity in Top-K."""
+    if k <= 0:
+        raise ValueError("k must be positive.")
+    top_k = [item for item in list(recommended)[:k] if item in item_id_to_idx]
+    n = len(top_k)
+    if n < 2:
+        return 0.0
+
+    idxs = [item_id_to_idx[item] for item in top_k]
+    sub_sim = item_sim_matrix[np.ix_(idxs, idxs)]
+    tri_u = np.triu_indices(n, k=1)
+    avg_sim = float(np.mean(sub_sim[tri_u]))
+    return float(np.clip(1.0 - avg_sim, 0.0, 2.0))
+
+
+def evaluate_diversity(
+    recommendations_by_user: Mapping[int, Sequence[int]],
+    item_sim_matrix: np.ndarray,
+    item_id_to_idx: Mapping[int, int],
+    k: int = 10,
+) -> float:
+    """Compute mean Intra-List Diversity@K across users."""
+    if not recommendations_by_user:
+        return 0.0
+    scores = [
+        intra_list_diversity(recs, item_sim_matrix, item_id_to_idx, k=k)
+        for recs in recommendations_by_user.values()
+        if recs
+    ]
+    return round(float(np.mean(scores)), 6) if scores else 0.0
+
+
 def evaluate_rating_predictions(
     y_true: Sequence[float] | np.ndarray,
     y_pred: Sequence[float] | np.ndarray,
