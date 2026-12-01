@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Slide Thuyết Trình Đồ Án KNN - Linh</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --primary: #2563eb;
+            --primary-dark: #1e3a8a;
+            --accent: #d97706;
+            --text-main: #0f172a;
+            --text-muted: #475569;
+            --bg-slide: #ffffff;
+            --bg-body: #0b0f19;
+            --border: #e2e8f0;
+            --shadow: 0 10px 30px rgba(0,0,0,0.25);
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            background-color: var(--bg-body);
+            color: var(--text-main);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            overflow: hidden;
+        }
+        .slide-container {
+            width: 1100px;
+            height: 640px;
+            background: var(--bg-slide);
+            border-radius: 18px;
+            box-shadow: var(--shadow);
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            transition: all 0.3s ease;
+        }
+        .slide-header {
+            padding: 1.25rem 2.25rem 0.8rem;
+            border-bottom: 2px solid #f1f5f9;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .slide-tag {
+            font-size: 0.8rem;
+            font-weight: 700;
+            color: var(--primary);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            background: #eff6ff;
+            padding: 0.3rem 0.75rem;
+            border-radius: 6px;
+        }
+        .slide-number {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.9rem;
+            font-weight: 600;
+            color: var(--text-muted);
+        }
+        .slide-body {
+            padding: 1.5rem 2.5rem;
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            overflow-y: auto;
+        }
+        .slide-title {
+            font-size: 1.65rem;
+            font-weight: 800;
+            color: var(--primary-dark);
+            margin-bottom: 1rem;
+            line-height: 1.25;
+        }
+        .slide-content-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1.5rem;
+            align-items: center;
+        }
+        .slide-content-single {
+            display: flex;
+            flex-direction: column;
+            gap: 0.85rem;
+        }
+        .bullet-list {
+            list-style: none;
+            display: flex;
+            flex-direction: column;
+            gap: 0.65rem;
+        }
+        .bullet-item {
+            font-size: 1.05rem;
+            color: #334155;
+            position: relative;
+            padding-left: 1.6rem;
+            line-height: 1.45;
+        }
+        .bullet-item::before {
+            content: "•";
+            position: absolute;
+            left: 0;
+            color: var(--primary);
+            font-size: 1.5rem;
+            line-height: 1;
+            top: -2px;
+        }
+        .highlight-box {
+            background: #f8fafc;
+            border-left: 4px solid var(--primary);
+            padding: 0.85rem 1.1rem;
+            border-radius: 6px;
+            font-size: 0.95rem;
+            color: #1e293b;
+        }
+        .slide-img {
+            max-width: 100%;
+            max-height: 380px;
+            object-fit: contain;
+            border-radius: 10px;
+            border: 1px solid #e2e8f0;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.06);
+            background: white;
+        }
+        .speaker-notes-drawer {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            background: #0f172a;
+            color: #e2e8f0;
+            padding: 1rem 2rem;
+            font-size: 0.95rem;
+            line-height: 1.5;
+            transform: translateY(100%);
+            transition: transform 0.3s ease;
+            max-height: 180px;
+            overflow-y: auto;
+            border-top: 2px solid var(--primary);
+            z-index: 20;
+        }
+        .speaker-notes-drawer.open {
+            transform: translateY(0);
+        }
+        .speaker-notes-header {
+            font-weight: 700;
+            font-size: 0.8rem;
+            color: #93c5fd;
+            text-transform: uppercase;
+            margin-bottom: 0.35rem;
+        }
+        /* Navigation Controls */
+        .controls-bar {
+            width: 1100px;
+            margin-top: 1rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            color: #94a3b8;
+            font-size: 0.9rem;
+        }
+        .btn-nav {
+            background: #1e293b;
+            color: white;
+            border: 1px solid #334155;
+            padding: 0.5rem 1.25rem;
+            border-radius: 8px;
+            font-size: 0.9rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+        .btn-nav:hover {
+            background: var(--primary);
+            border-color: var(--primary);
+        }
+    </style>
+</head>
+<body>
+
+    <div class="slide-container" id="slideContainer">
+        <div class="slide-header">
+            <span class="slide-tag" id="slideTag">Chương 1: Cơ sở lý thuyết</span>
+            <span class="slide-number" id="slideNum">Slide 1 / 18</span>
+        </div>
+
+        <div class="slide-body" id="slideBody">
+            <!-- Dynamic Content Injected by JS -->
+        </div>
+
+        <div class="speaker-notes-drawer" id="notesDrawer">
+            <div class="speaker-notes-header">🎙️ LỜI THOẠI THUYẾT TRÌNH (SPEAKER NOTES - NHẤN 'N' ĐỂ ẨN/HIỆN):</div>
+            <div id="speakerNotesText"></div>
+        </div>
+    </div>
+
+    <div class="controls-bar">
+        <div>
+            <span>Điều hướng: <b>Phím Mũi tên Trái/Phải</b> hoặc <b>Space</b> | Phím <b>N</b>: Lời thoại | Phím <b>F</b>: Toàn màn hình</span>
+        </div>
+        <div style="display: flex; gap: 0.75rem;">
+            <button class="btn-nav" id="btnToggleNotes">🎙️ Ghi chú (N)</button>
+            <button class="btn-nav" id="btnPrev">← Trước</button>
+            <button class="btn-nav" id="btnNext">Sau →</button>
+        </div>
+    </div>
+
+    <script>
+        const SLIDES = [
+            {
+                tag: "Mở đầu & Tiêu đề",
+                title: "NGHIÊN CỨU THUẬT TOÁN K-NEAREST NEIGHBORS (KNN) VÀ ỨNG DỤNG HỆ GỢI Ý ĐA NHIỆM",
+                layout: "single",
+                bullets: [
+                    "<b>Môn học:</b> Mạng máy tính (MMT) — Đồ án thực nghiệm cuối khóa",
+                    "<b>Đề tài:</b> Tìm hiểu thuật toán KNN và ứng dụng gợi ý xem phim, hàng mới, tài liệu download",
+                    "<b>Nhóm sinh viên thực hiện:</b> Lê Đức Hoàng (Nhóm trưởng) · <b>Đỗ Hoàng Linh</b> · Vi Đức Hùng",
+                    "<b>Giáo viên hướng dẫn:</b> TS. Lê Thị Thủy — Trường CNTT&TT, ĐH Công nghiệp Hà Nội",
+                    "<b>Phần báo cáo của Linh:</b> Cơ sở lý thuyết AI & KNN (Chương 1) · Module gợi ý tài liệu download · Client Web SPA"
+                ],
+                notes: "Kính thưa quý thầy cô và các bạn, em là Đỗ Hoàng Linh. Hôm nay em xin phép đại diện nhóm trình bày về Cơ sở lý thuyết của thuật toán K-Nearest Neighbors và ứng dụng của thuật toán này trong việc xây dựng hệ gợi ý đa nhiệm theo kiến trúc Client-Server."
+            },
+            {
+                tag: "1.1 Tổng quan AI & ML",
+                title: "Vị trí của K-Nearest Neighbors trong Bản đồ Trí tuệ nhân tạo",
+                layout: "grid",
+                bullets: [
+                    "<b>Trí tuệ nhân tạo (AI):</b> Mô phỏng trí tuệ con người trên máy tính.",
+                    "<b>Thứ bậc bao hàm:</b> AI ⊃ Machine Learning (ML) ⊃ Deep Learning (DL).",
+                    "<b>Học máy:</b> Tự động rút trích quy luật từ dữ liệu (kinh nghiệm E) thay vì lập trình thủ công.",
+                    "<b>Phân loại 3 nhánh chính:</b> Học có giám sát (Phân lớp, Hồi quy), Học không giám sát (Gom cụm, Giảm chiều), và Học tăng cường.",
+                    "<b>Vị trí của KNN:</b> Thuật toán học có giám sát, phi tham số (non-parametric), giải quyết cả Phân lớp và Hồi quy điểm số."
+                ],
+                img: "../experiments/figures/ai_ml_dl_hierarchy.png",
+                notes: "Để hiểu đúng KNN, ta nhìn vào cấu trúc thứ bậc của AI hiện đại. Học máy là hạt nhân giúp máy tính tự học từ dữ liệu. Bài toán hệ gợi ý của nhóm là sự kết hợp giữa học có giám sát để dự đoán rating và học không giám sát để tìm kiếm tương đồng nội dung."
+            },
+            {
+                tag: "1.2.1 Ý tưởng cốt lõi",
+                title: "Ý tưởng nền tảng và Bản chất Lazy Learning của KNN",
+                layout: "grid",
+                bullets: [
+                    "<b>Nguyên lý hình học:</b> 'Birds of a feather flock together' — các đối tượng có thuộc tính tương đồng sẽ nằm gần nhau trong không gian đa chiều.",
+                    "<b>Bản chất Lazy Learning (Học lười biếng):</b> Pha training không tối ưu hóa trọng số (chi phí O(1)), chỉ nạp dữ liệu vào RAM.",
+                    "<b>Gánh nặng dồn về pha suy luận:</b> Mỗi truy vấn phải tính khoảng cách tới toàn bộ tập dữ liệu (chi phí O(n·d)).",
+                    "<b>Đa nhiệm:</b> Phân lớp qua Majority Voting, Hồi quy qua Weighted Average."
+                ],
+                img: "../experiments/figures/knn_concept_2d.png",
+                notes: "Ý tưởng của KNN rất trực quan. Điểm đặc biệt của KNN là Lazy Learning: giai đoạn huấn luyện gần như bằng 0 vì chỉ lưu trữ dữ liệu, nhưng khi có truy vấn mới, toàn bộ tính toán khoảng cách và sắp xếp sẽ diễn ra tại thời điểm đó."
+            },
+            {
+                tag: "1.2.1 Quy trình thực thi",
+                title: "Lưu đồ và Các bước thực thi thuật toán K-Nearest Neighbors",
+                layout: "grid",
+                bullets: [
+                    "<b>Bước 1:</b> Tiếp nhận điểm dữ liệu truy vấn mới x_q.",
+                    "<b>Bước 2:</b> Tính toán ma trận khoảng cách d_i = dist(x_q, x_i) tới toàn bộ tập dữ liệu mẫu D.",
+                    "<b>Bước 3:</b> Sắp xếp danh sách khoảng cách tăng dần (độ phức tạp O(n log n) hoặc O(n) với QuickSelect).",
+                    "<b>Bước 4:</b> Trích xuất k láng giềng gần nhất N_k(x_q).",
+                    "<b>Bước 5:</b> Tổng hợp kết quả dự đoán (Voting hoặc Trung bình có trọng số)."
+                ],
+                img: "../experiments/figures/knn_flowchart.png",
+                notes: "Quy trình thực thi của KNN gồm 5 bước liên hoàn. Trong dự án, nhóm đã đóng gói chuẩn hóa quy trình này trong lớp KNNIndex và KNNRecommender tại file src/knn_core.py dùng chung."
+            },
+            {
+                tag: "1.2.2 Hàm đo khoảng cách",
+                title: "Các độ đo khoảng cách hình học: Euclidean và Manhattan",
+                layout: "grid",
+                bullets: [
+                    "<b>Khoảng cách Euclidean (Chuẩn L2):</b> d(x, y) = √(∑ (x_i - y_i)²). Đo đường chim bay ngắn nhất trong không gian đa chiều; nhạy cảm với ngoại lai.",
+                    "<b>Khoảng cách Manhattan (Chuẩn L1 / Taxicab):</b> d(x, y) = ∑ |x_i - y_i|. Di chuyển theo ô bàn cờ; bền vững hơn trước các giá trị nhiễu.",
+                    "<b>Khoảng cách Minkowski (Chuẩn Lp tổng quát):</b> Dễ dàng chuyển đổi linh hoạt giữa L1 (p=1) và L2 (p=2).",
+                    "<b>Ứng dụng trong đồ án:</b> Đo khoảng cách thông số kỹ thuật phần cứng của sản phẩm mới (rec_newitem.py)."
+                ],
+                img: "../experiments/figures/distance_metrics_comparison.png",
+                notes: "Độ đo khoảng cách là trái tim của KNN. Với dữ liệu số liên tục, khoảng cách Euclidean phản ánh khoảng cách hình học ngắn nhất, trong khi Manhattan bền vững hơn trước các điểm ngoại lai."
+            },
+            {
+                tag: "1.2.2 Độ tương đồng văn bản",
+                title: "Độ tương đồng Cosine — Chuẩn mực cho Văn bản & Tài liệu",
+                layout: "grid",
+                bullets: [
+                    "<b>Công thức đo góc nghiêng vector:</b> sim_Cosine(x, y) = (x · y) / (||x|| ||y||) = cos(θ).",
+                    "<b>Miền giá trị:</b> [-1, 1] hoặc [0, 1] với đặc trưng không âm.",
+                    "<b>Ưu điểm vượt trội:</b> Hoàn toàn không phụ thuộc vào độ dài tuyệt đối của bài viết.",
+                    "Hai tài liệu dài ngắn khác nhau nhưng cùng phân bổ tỷ lệ từ khóa sẽ có cos(θ) ≈ 1.",
+                    "<b>Ứng dụng cốt lõi:</b> Module gợi ý tài liệu download (src/rec_document.py)."
+                ],
+                img: "../experiments/figures/distance_metrics_comparison.png",
+                notes: "Đối với dữ liệu văn bản, một bài tóm tắt ngắn và một giáo trình dài cùng chủ đề sẽ có khoảng cách Euclidean rất lớn, nhưng độ tương đồng Cosine lại xấp xỉ bằng 1 vì góc nghiêng giữa hai vector gần bằng 0. Đây là lý do nhóm chọn Cosine cho module tài liệu."
+            },
+            {
+                tag: "1.2.2 Tương quan Pearson",
+                title: "Hệ số tương quan Pearson trong Lọc cộng tác (Collaborative Filtering)",
+                layout: "single",
+                bullets: [
+                    "<b>Công thức Mean-Centering:</b> sim(u, v) = ∑(r_ui - r̄_u)(r_vi - r̄_v) / [√(∑(r_ui - r̄_u)²) √(∑(r_vi - r̄_v)²)].",
+                    "<b>Vai trò quyết định:</b> Khử hoàn toàn độ lệch chấm điểm cá nhân (User Rating Bias).",
+                    "Người dùng 'dễ tính' (thường cho 4–5 sao) và người 'khắt khe' (thường cho 1–3 sao) vẫn được nhận diện có cùng gu nếu xu hướng đánh giá tương quan thuận.",
+                    "<b>Ứng dụng:</b> Xương sống của thuật toán User-based Collaborative Filtering trong gợi ý xem phim."
+                ],
+                notes: "Trong ma trận rating, mỗi người dùng có thang điểm tâm lý riêng. Hệ số tương quan Pearson trừ đi điểm trung bình của chính người đó trước khi tính tương quan, giúp loại bỏ thiên lệch cá nhân."
+            },
+            {
+                tag: "1.2.6 Tính toán thủ công",
+                title: "Minh họa tính toán thủ công từng bước bằng công thức Pearson (5x5)",
+                layout: "single",
+                bullets: [
+                    "<b>Mục tiêu bài toán:</b> Dự đoán điểm của người dùng U1 cho bộ phim M3 với k=2 láng giềng.",
+                    "<b>Bước 1:</b> Tính điểm trung bình: r̄_U1 = 3.75; r̄_U2 = 3.00; r̄_U3 = 2.80; r̄_U4 = 3.40; r̄_U5 = 2.80.",
+                    "<b>Bước 2:</b> Tính tương quan: sim(U1, U2) = +0.7980 (Láng giềng 1); sim(U1, U4) = +0.4461 (Láng giềng 2); sim(U1, U3) = -0.7048; sim(U1, U5) = -0.9748 (Bị loại).",
+                    "<b>Bước 3:</b> Chọn k=2 láng giềng có tương quan dương: N = {U2, U4}.",
+                    "<b>Bước 4:</b> Dự đoán điểm: r̂(U1, M3) = 3.75 + [0.7980*(-2.0) + 0.4461*(-1.4)] / [0.7980 + 0.4461] = <b>1.97 sao</b>."
+                ],
+                notes: "Nhóm đã tiến hành tính toán thủ công bằng tay trên ma trận 5x5 để kiểm chứng thuật toán. Kết quả tính tay khớp chính xác 100% với hàm dự đoán tự động trong mã nguồn."
+            },
+            {
+                tag: "1.2.3 Tham số k",
+                title: "Chiến lược lựa chọn tham số k và Đánh đổi Bias - Variance",
+                layout: "single",
+                bullets: [
+                    "<b>Khi k quá nhỏ (k=1):</b> Mô hình có phương sai cao, nhạy cảm quá mức với nhiễu ngoại lai → <b>Overfitting</b>.",
+                    "<b>Khi k quá lớn (k ≈ n):</b> Ranh giới quyết định bị san phẳng, kết quả bị chi phối bởi lớp đa số → <b>Underfitting</b>.",
+                    "<b>Quy tắc kinh nghiệm:</b> Chọn k lẻ để tránh hòa phiếu; xuất phát điểm k ≈ √n.",
+                    "<b>Phương pháp thực nghiệm của nhóm:</b> Sử dụng K-Fold Cross-Validation quét k ∈ [1, 3, 5, ..., 51] để tìm k* tối ưu sai số RMSE."
+                ],
+                notes: "Tham số k kiểm soát sự cân bằng Bias-Variance. Nhóm sử dụng phương pháp quét thực nghiệm để tìm giá trị k mang lại sai số RMSE nhỏ nhất trên tập kiểm thử."
+            },
+            {
+                tag: "1.2.3 Weighted KNN",
+                title: "Thuật toán KNN có trọng số (Weighted KNN)",
+                layout: "single",
+                bullets: [
+                    "<b>Hạn chế của KNN cơ bản:</b> Mọi láng giềng trong top-k đều có quyền biểu quyết ngang nhau dù khoảng cách xa gần khác biệt.",
+                    "<b>Giải pháp trọng số nghịch đảo khoảng cách:</b> w_i = 1 / (d(x_q, x_i)² + ε) hoặc w_i = sim(x_q, x_i).",
+                    "<b>Công thức hồi quy có trọng số:</b> ŷ_q = ∑(w_i * y_i) / ∑(w_i).",
+                    "<b>Hiệu quả thực tế:</b> Láng giềng càng gần có đóng góp càng lớn, triệt tiêu ảnh hưởng của các điểm láng giềng ở rìa ranh giới."
+                ],
+                notes: "Weighted KNN nâng cao độ chính xác bằng cách gán trọng số lớn hơn cho những láng giềng ở gần, phản ánh đúng mức độ tin cậy của từng đối tượng tương tự."
+            },
+            {
+                tag: "1.2.3 Chuẩn hóa dữ liệu",
+                title: "Tầm quan trọng của Tiền xử lý & Chuẩn hóa dữ liệu",
+                layout: "grid",
+                bullets: [
+                    "<b>Nguyên nhân bắt buộc:</b> Khoảng cách Euclidean bị chi phối hoàn toàn bởi thuộc tính có biên độ đo lớn.",
+                    "<b>Chuẩn hóa Min-Max:</b> Ánh xạ miền giá trị về đoạn [0.0, 1.0].",
+                    "<b>Chuẩn hóa Z-Score:</b> Biến đổi thuộc tính về phân phối chuẩn (Kỳ vọng μ = 0, Độ lệch chuẩn σ = 1).",
+                    "<b>Bảo toàn ma trận thưa:</b> Thuật toán của Linh chỉ chuẩn hóa trên các ô ĐÃ đánh giá, bảo tồn tuyệt đối các ô 0 trống."
+                ],
+                img: "../experiments/figures/normalization_comparison.png",
+                notes: "Chuẩn hóa dữ liệu là tiền điều kiện bắt buộc trước khi chạy KNN để tránh tình trạng các thuộc tính có thang đo lớn lấn át hoàn toàn các thuộc tính khác."
+            },
+            {
+                tag: "1.2.4 Tối ưu hiệu năng",
+                title: "Độ phức tạp tính toán và Kỹ thuật tăng tốc chỉ mục",
+                layout: "single",
+                bullets: [
+                    "<b>Độ phức tạp Brute-Force:</b> Huấn luyện O(1), suy luận O(n·d + n log k). Không đáp ứng được thời gian thực khi n > 100,000.",
+                    "<b>KD-Tree (K-Dimensional Tree):</b> Phân chia không gian nhị phân bằng siêu phẳng trực giao, giảm thời gian xuống O(d log n).",
+                    "<b>Ball-Tree:</b> Phân hoạch siêu cầu lồng nhau, hoạt động tốt hơn trong không gian số chiều trung bình.",
+                    "<b>LSH (Locality-Sensitive Hashing):</b> Băm xác suất, đưa thời gian truy vấn láng giềng xấp xỉ về O(1).",
+                    "<b>HNSW:</b> Đồ thị phân cấp thế giới nhỏ — thuật toán truy vấn vector nhanh nhất hiện nay trong các vector database."
+                ],
+                notes: "Khi dữ liệu mở rộng lên hàng triệu bản ghi, thuật toán tìm kiếm vét cạn sẽ bị nghẽn cổ chai. Nhóm đã nghiên cứu các kỹ thuật cấu trúc dữ liệu cây và đồ thị HNSW để tăng tốc truy vấn."
+            },
+            {
+                tag: "1.2.5 Lời nguyền số chiều",
+                title: "Lời nguyền số chiều (Curse of Dimensionality) và Giải pháp",
+                layout: "single",
+                bullets: [
+                    "<b>Bản chất hiện tượng:</b> Khi số chiều d tăng rất lớn (như TF-IDF 5,000 từ vựng), thể tích không gian tăng theo hàm mũ (V ∝ r^d).",
+                    "<b>Khoảng cách hội tụ:</b> Tỷ số giữa khoảng cách xa nhất và gần nhất tiến dần về 0 → Khái niệm 'láng giềng gần nhất' mất ý nghĩa phân biệt.",
+                    "<b>Giải pháp áp dụng trong đồ án:</b>",
+                    "1. Lọc bỏ stopword và giới hạn max_features = 5,000 từ vựng.",
+                    "2. Tích hợp <b>TruncatedSVD (Latent Semantic Analysis - LSA)</b> để nén không gian từ 5,000 chiều về 50 chiều tiềm ẩn giàu ngữ nghĩa nhất."
+                ],
+                notes: "Trong không gian nhiều chiều, mọi điểm dữ liệu đều có khoảng cách xấp xỉ như nhau tới điểm truy vấn. Đồ án khắc phục triệt để bằng cách nén không gian đặc trưng qua thuật toán TruncatedSVD."
+            },
+            {
+                tag: "1.3.2 Lọc theo nội dung",
+                title: "Phương pháp Lọc theo nội dung (Content-Based) kết hợp KNN",
+                layout: "single",
+                bullets: [
+                    "<b>Nguyên lý cốt lõi:</b> Đề xuất các vật phẩm có nội dung/đặc trưng tương tự với những gì người dùng từng quan tâm trong quá khứ.",
+                    "<b>Biểu diễn hồ sơ:</b>",
+                    "• Item Profile: Vector đặc trưng TF-IDF chuẩn hóa độ dài đơn vị ||v|| = 1.",
+                    "• User Profile: Tổng hợp từ các vector vật phẩm đã thích u = ∑ w_j * v_j.",
+                    "<b>Ưu điểm:</b> Giải quyết hoàn hảo bài toán Cold-Start cho vật phẩm mới (New Item); không phụ thuộc vào dữ liệu của người dùng khác.",
+                    "<b>Hạn chế:</b> Gặp hiện tượng Over-specialization (đóng khung sở thích, thiếu tính bất ngờ)."
+                ],
+                notes: "Phương pháp Content-Based giải quyết triệt để bài toán Cold-Start cho tài liệu hoặc sản phẩm mới ra mắt vì ta có thể trích xuất vector đặc trưng ngay lập tức mà không cần chờ người khác tương tác."
+            },
+            {
+                tag: "2.4 Module tài liệu",
+                title: "Kiến trúc Pipeline gợi ý tài liệu download (TF-IDF + SVD + Cosine)",
+                layout: "grid",
+                bullets: [
+                    "<b>Corpus đầu vào:</b> Ghép chuỗi Title + Abstract + Tags của 400 tài liệu số.",
+                    "<b>Trích xuất TF-IDF:</b> Thiết lập n-gram range (1, 2) bảo toàn thuật ngữ chuyên ngành ghép.",
+                    "<b>Giảm chiều TruncatedSVD:</b> Nén từ 5,000 chiều xuống 50 chiều tiềm ẩn, loại bỏ nhiễu đồng nghĩa.",
+                    "<b>Xử lý phản hồi tiềm ẩn:</b> Gán trọng số tương tác: Tải về (1.0), Xem (0.5), Bookmark (2.5).",
+                    "<b>Cơ chế Explainable AI:</b> Sinh lời giải thích minh bạch chỉ rõ tài liệu nguồn tạo nên gợi ý."
+                ],
+                img: "../experiments/figures/tfidf_svd_pipeline.png",
+                notes: "Đây là sơ đồ pipeline hoàn chỉnh của module rec_document.py do em trực tiếp cài đặt. Chuỗi văn bản được đưa qua TF-IDF, nén qua SVD và lập chỉ mục trong KNNIndex với độ đo Cosine."
+            },
+            {
+                tag: "2.5 Giao diện Client Web",
+                title: "Kiến trúc Client - Server và Thiết kế Giao diện Demo",
+                layout: "grid",
+                bullets: [
+                    "<b>Kiến trúc SPA hiện đại:</b> Xây dựng bằng HTML5, CSS3 và JavaScript thuần, tải trang nhanh dưới 100ms.",
+                    "<b>Giao thức RESTful API:</b> Giao tiếp hai chiều với máy chủ backend FastAPI qua các endpoint JSON.",
+                    "<b>Cơ chế Fallback thông minh:</b> Tự động nhận diện trạng thái máy chủ; chuyển sang tập dữ liệu mẫu khi backend chưa khởi động.",
+                    "<b>Cấu trúc 3 Tab chức năng:</b> Gợi ý phim MovieLens CF · Gợi ý tài liệu download · Gợi ý hàng mới Cold-Start."
+                ],
+                img: "../experiments/figures/client_web_architecture.png",
+                notes: "Giao diện Client Web đóng vai trò trực quan hóa kết quả cho cả ba bài toán. Giao diện được thiết kế độc lập, có khả năng tự động fallback sang dữ liệu mô phỏng nếu máy chủ backend chưa bật."
+            },
+            {
+                tag: "2.5 Explainable AI",
+                title: "Cơ chế Explainable AI — Minh bạch hóa quyết định gợi ý",
+                layout: "single",
+                bullets: [
+                    "<b>Yêu cầu bắt buộc của đồ án:</b> Mọi đề xuất gợi ý Top-N bắt buộc phải có lý do minh bạch.",
+                    "<b>Công thức truy vết đóng góp:</b> Xác định tài liệu lịch sử d* có tích vô hướng đóng góp lớn nhất vào điểm số: d* = argmax (w_d * sim(c, d)).",
+                    "<b>Thông điệp giải thích trực quan:</b> 'Vì bạn đã quan tâm đến tài liệu X (độ tương đồng nội dung: Y%)'.",
+                    "<b>Hiển thị trên giao diện:</b> Mỗi thẻ Card đều trang bị khối thoại màu xanh nổi bật với biểu tượng bóng đèn 💡, tạo dựng niềm tin vững chắc cho người dùng."
+                ],
+                notes: "Điểm nhấn sáng tạo trong phần của em là tính năng Explainable AI. Người dùng không chỉ nhận được danh sách đề xuất mà còn hiểu được tường tận lý do tại sao hệ thống lại gợi ý mục đó."
+            },
+            {
+                tag: "Tổng kết & Đóng góp",
+                title: "Tổng kết kết quả thực hiện nhiệm vụ của Sinh viên Linh",
+                layout: "single",
+                bullets: [
+                    "✅ <b>Lý thuyết (Chương 1):</b> Hoàn thành xuất sắc 100% nội dung cơ sở lý thuyết KNN, các hàm đo, tính toán thủ công 5x5 và content-based filtering.",
+                    "✅ <b>Mã nguồn tiền xử lý (src/preprocess.py):</b> Hoàn thành các hàm lọc k-core, dựng ma trận user-item, tính toán sparsity và các thuật toán chuẩn hóa Min-Max, Z-score.",
+                    "✅ <b>Module tài liệu (src/rec_document.py):</b> Hoàn thành pipeline trích xuất TF-IDF, TruncatedSVD, Cosine KNNIndex, tích hợp Explainable AI và vượt qua 10/10 unit tests.",
+                    "✅ <b>Giao diện Client Web (client/):</b> Thiết kế giao diện SPA 3 Tab hiện đại, trực quan, hỗ trợ chọn user, slider Top-N và giải thích gợi ý minh bạch.",
+                    "✅ <b>Chuẩn hóa hình ảnh & Slide:</b> Xuất 10 hình vẽ học thuật chuẩn hóa cho quyển báo cáo và hoàn thiện 18 slide thuyết trình."
+                ],
+                notes: "Tóm lại, em đã hoàn thành toàn diện và vượt tiến độ 100% tất cả các hạng mục được phân công từ Tuần 1 đến Tuần 6. Em xin chân thành cảm ơn quý thầy cô và các bạn đã chú ý lắng nghe!"
+            }
+        ];
+
+        let currentIdx = 0;
+        let showNotes = true;
+
+        const slideContainer = document.getElementById('slideContainer');
+        const slideTag = document.getElementById('slideTag');
+        const slideNum = document.getElementById('slideNum');
+        const slideBody = document.getElementById('slideBody');
+        const notesDrawer = document.getElementById('notesDrawer');
+        const speakerNotesText = document.getElementById('speakerNotesText');
+        const btnPrev = document.getElementById('btnPrev');
+        const btnNext = document.getElementById('btnNext');
+        const btnToggleNotes = document.getElementById('btnToggleNotes');
+
+        function renderSlide(idx) {
+            const slide = SLIDES[idx];
+            slideTag.textContent = slide.tag;
+            slideNum.textContent = `Slide ${idx + 1} / ${SLIDES.length}`;
+            speakerNotesText.textContent = slide.notes;
+
+            let html = `<h2 class="slide-title">${slide.title}</h2>`;
+
+            if (slide.layout === "grid" && slide.img) {
+                html += `
+                    <div class="slide-content-grid">
+                        <ul class="bullet-list">
+                            ${slide.bullets.map(b => `<li class="bullet-item">${b}</li>`).join('')}
+                        </ul>
+                        <div style="text-align: center;">
+                            <img src="${slide.img}" alt="Sơ đồ minh họa" class="slide-img">
+                        </div>
+                    </div>
+                `;
+            } else {
+                html += `
+                    <div class="slide-content-single">
+                        <ul class="bullet-list">
+                            ${slide.bullets.map(b => `<li class="bullet-item">${b}</li>`).join('')}
+                        </ul>
+                    </div>
+                `;
+            }
+
+            slideBody.innerHTML = html;
+        }
+
+        function nextSlide() {
+            if (currentIdx < SLIDES.length - 1) {
+                currentIdx++;
+                renderSlide(currentIdx);
+            }
+        }
+
+        function prevSlide() {
+            if (currentIdx > 0) {
+                currentIdx--;
+                renderSlide(currentIdx);
+            }
+        }
+
+        function toggleNotes() {
+            showNotes = !showNotes;
+            if (showNotes) {
+                notesDrawer.classList.add('open');
+            } else {
+                notesDrawer.classList.remove('open');
+            }
+        }
+
+        btnNext.addEventListener('click', nextSlide);
+        btnPrev.addEventListener('click', prevSlide);
+        btnToggleNotes.addEventListener('click', toggleNotes);
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") {
+                nextSlide();
+            } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
+                prevSlide();
+            } else if (e.key.toLowerCase() === "n") {
+                toggleNotes();
+            } else if (e.key.toLowerCase() === "f") {
+                if (!document.fullscreenElement) {
+                    document.documentElement.requestFullscreen();
+                } else {
+                    document.exitFullscreen();
+                }
+            }
+        });
+
+        // Khởi động slide đầu tiên
+        renderSlide(0);
+        notesDrawer.classList.add('open');
+    </script>
+</body>
+</html>
