@@ -14,8 +14,10 @@ if str(MMT_ROOT) not in sys.path:
 
 from src.evaluate import (
     catalog_coverage,
+    evaluate_diversity,
     evaluate_ranking,
     evaluate_rating_predictions,
+    intra_list_diversity,
     mae,
     ndcg_at_k,
     precision_at_k,
@@ -53,6 +55,12 @@ class TestEvaluateMetrics(unittest.TestCase):
 
         batch = evaluate_ranking({1: rec}, {1: rel}, k=3, total_items=10)
         self.assertAlmostEqual(batch["Precision@3"], 1.0 / 3.0, places=5)
+
+        sim_mat = np.array([[1.0, 0.8, 0.2], [0.8, 1.0, 0.0], [0.2, 0.0, 1.0]])
+        id_map = {10: 0, 20: 1, 30: 2}
+        # avg pair sim among (10,20,30) = (0.8 + 0.2 + 0.0) / 3 = 1/3 -> ILD = 1 - 1/3 = 2/3
+        self.assertAlmostEqual(intra_list_diversity([10, 20, 30], sim_mat, id_map, k=3), 2.0 / 3.0, places=6)
+        self.assertAlmostEqual(evaluate_diversity({1: [10, 20, 30]}, sim_mat, id_map, k=3), 2.0 / 3.0, places=6)
 
 
 class TestNewItemModuleAndSchema(unittest.TestCase):

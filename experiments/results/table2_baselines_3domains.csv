@@ -1,0 +1,14 @@
+﻿Domain,Model,RMSE,MAE,Precision@10,Recall@10,NDCG@10,Coverage@10,Diversity@10
+Phim (MovieLens),Random Baseline,1.836153,1.49843,0.00598,0.003035,0.005881,0.816986,0.909223
+Phim (MovieLens),Most-Popular Baseline,0.943419,0.732785,0.130731,0.093034,0.170821,0.015068,0.553465
+Phim (MovieLens),"User-based KNN (Pearson, k=39)",0.855905,0.653713,0.167442,0.13048,0.219212,0.044384,0.57506
+Phim (MovieLens),"Item-based KNN (Adj-Cosine, k=1)",1.135202,0.860012,0.113123,0.068066,0.153862,0.210137,0.734454
+Phim (MovieLens),"Item-based KNN (Cosine, k=21)",0.830726,0.634764,0.22093,0.183989,0.290031,0.161644,0.625609
+Hàng mới (Cold-Start),Random Baseline,1.860337,1.549555,0.046154,0.026505,0.050064,0.6125,0.780845
+Hàng mới (Cold-Start),Most-Popular Baseline,1.160421,0.989082,0.015385,0.007092,0.01106,0.025,0.770511
+Hàng mới (Cold-Start),Content-KNN Hybrid (k=37),0.819765,0.602302,0.141026,0.121391,0.159661,0.3225,0.670354
+Tài liệu (Implicit),Random Baseline,-,-,0.01,0.023857,0.018232,0.9975,0.871615
+Tài liệu (Implicit),Most-Popular Baseline,-,-,0.155143,0.379524,0.359653,0.0575,0.895718
+Tài liệu (Implicit),TF-IDF Cosine KNN,-,-,0.020286,0.045619,0.033598,0.8475,0.460447
+Tài liệu (Implicit),TF-IDF + SVD(100) KNN,-,-,0.020857,0.046952,0.032399,0.8475,0.470473
+Tài liệu (Implicit),Implicit-CF + TF-IDF Hybrid KNN,-,-,0.157143,0.381667,0.36379,0.4775,0.854236
