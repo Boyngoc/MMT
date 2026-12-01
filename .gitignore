@@ -26,6 +26,9 @@ data/processed/*
 *.db
 *.sqlite
 *.sqlite3
+# file phu tro cua SQLite o che do WAL (src/db.py bat journal_mode=WAL)
+*.db-wal
+*.db-shm
 
 # ---------- Notebook ----------
 .ipynb_checkpoints/
@@ -44,6 +47,8 @@ desktop.ini
 .DS_Store
 
 # ---------- File tam cua Office ----------
+# ban sao luu truoc khi script va quyen bao cao (scripts/build_hoang_report.py)
+*.docx.bak
 ~$*
 *~$*.docx
 *~$*.xlsx

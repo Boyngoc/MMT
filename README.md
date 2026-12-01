@@ -14,11 +14,14 @@ Hệ gợi ý theo mô hình **client – server** dùng thuật toán **K-Neare
 
 ## Thành viên và phân công
 
-| Thành viên | Module code | Chương báo cáo | Nhiệm vụ xuyên suốt |
+Báo cáo theo **cấu trúc 2 chương** do giảng viên quy định (Chương 1 — Tổng quan
+về Trí tuệ nhân tạo và các thuật toán; Chương 2 — Xây dựng ứng dụng):
+
+| Thành viên | Module code | Phần báo cáo | Nhiệm vụ xuyên suốt |
 |---|---|---|---|
-| **Hoàng** (nhóm trưởng) | Gợi ý phim (CF), nhân KNN dùng chung, Server/API, CSDL | Mở đầu, Ch.3, 2.4, 4.1–4.2, Kết luận | Quản lý tiến độ, review code, ghép quyển báo cáo |
-| **Linh** | Gợi ý tài liệu (TF-IDF), tiền xử lý dữ liệu, Client web | Ch.1 (toàn bộ), 2.2, 4.4–4.5 | Slide thuyết trình, chuẩn hóa hình vẽ |
-| **Hùng** | Gợi ý hàng mới (cold-start), framework đánh giá, dữ liệu | Ch.2, 4.3, 4.6, Tài liệu tham khảo | Thực nghiệm, vẽ đồ thị, kiểm thử |
+| **Hoàng** (nhóm trưởng) | Nhân KNN dùng chung, gợi ý phim (CF), Server/API, CSDL | Mở đầu, 1.3.4, 2.1, 2.2, Kết luận | Quản lý tiến độ, review code, ghép quyển báo cáo |
+| **Linh** | Tiền xử lý dữ liệu, gợi ý tài liệu (TF-IDF), Client web | 1.1, 1.2, 1.3.2, 2.4, 2.5 | Slide thuyết trình, chuẩn hóa hình vẽ |
+| **Hùng** | Dữ liệu, gợi ý hàng mới (cold-start), framework đánh giá | 1.3.1, 1.3.3, 1.3.5, 1.3.6, 2.3, 2.6, Tài liệu tham khảo | Thực nghiệm, vẽ đồ thị, kiểm thử |
 
 Chi tiết đầy đủ xem file `KeHoach_PhanCong_Nhom_KNN.docx`.
 
@@ -40,11 +43,14 @@ MMT/
 │   ├── rec_newitem.py           [Hùng]   Content-based + Hybrid
 │   ├── evaluate.py              [Hùng]   RMSE, MAE, P@K, R@K, NDCG
 │   └── db.py                    [Hoàng]  kết nối SQLite
-├── api/main.py                  [Hoàng]  FastAPI server
-├── client/                      [Linh]   giao diện web
-├── experiments/                 [Hùng]   script thực nghiệm + figures/
+├── api/main.py                  [Hoàng]  FastAPI server — 5 endpoint
+├── client/                      [Linh]   giao diện web 3 tab
+├── experiments/                 [Hùng]   script thực nghiệm + figures/ + results/
+├── scripts/                              script sinh hình & dựng file báo cáo
+├── tests/                                test_hoang_api_db · test_linh_modules
+│                                         test_hung_modules · test_integration_and_edges
 ├── notebooks/                   mỗi người một file riêng: eda_linh.ipynb ...
-├── docs/                        báo cáo + slide
+├── docs/                        báo cáo + slide + schema.sql + API_noi_bo.md
 └── requirements.txt             [Hoàng]
 ```
 
@@ -68,6 +74,124 @@ Nếu PowerShell chặn script khi activate, chạy một lần:
 Dataset chính: **MovieLens ml-latest-small** (100k rating / 610 user / 9.700 phim).
 Tải tại <https://grouplens.org/datasets/movielens/> rồi giải nén vào `data/raw/`.
 Thư mục `data/` không được commit — mỗi người tự tải về máy mình.
+
+Hai bộ dữ liệu còn lại (sản phẩm và tài liệu) do Hùng sinh và làm sạch:
+
+```powershell
+python experiments/prepare_data.py       # tao data/raw/products/ va data/raw/documents/
+python experiments/seed_data.py          # nap du lieu vao SQLite (tuy chon)
+```
+
+Sau khi có dữ liệu, cây `data/raw/` phải gồm:
+
+```
+data/raw/
+├── ml-latest-small/     ratings.csv, movies.csv, ...
+├── products/            products_clean.csv, product_interactions_clean.csv
+└── documents/           documents_clean.csv, document_interactions_clean.csv
+```
+
+---
+
+## Chạy hệ thống
+
+### 1. Khởi động server gợi ý (FastAPI)
+
+```powershell
+python -m uvicorn api.main:app --reload --port 8000
+```
+
+Server nạp và huấn luyện cả ba module **một lần lúc khởi động** (khoảng 0,3 giây
+trên dữ liệu hiện tại), sau đó mỗi truy vấn chỉ tra trên ma trận tương đồng đã
+tính sẵn. Mở <http://localhost:8000/docs> để xem tài liệu API tự sinh và bấm thử
+từng endpoint.
+
+Thiếu một bộ dữ liệu thì server **vẫn lên**, chỉ module tương ứng báo lỗi ở
+`GET /` — hai module còn lại dùng bình thường.
+
+### 2. Mở giao diện web
+
+Mở `client/index.html` bằng trình duyệt (hoặc Live Server của VS Code). Giao
+diện tự dò server ở cổng 8000: kết nối được thì dùng dữ liệu thật, không thì
+tự chuyển sang dữ liệu mô phỏng và hiện nhãn *Chế độ Demo*.
+
+### 3. Danh sách endpoint
+
+Năm endpoint theo thiết kế ở mục 2.1.2 của báo cáo (mỗi endpoint có thêm bản
+sao dưới tiền tố `/api`):
+
+| Endpoint | Chức năng |
+|---|---|
+| `GET /recommend/user/{user_id}?domain=&n=` | Gợi ý cá nhân hóa cho một người dùng |
+| `GET /recommend/item/{item_id}?domain=&n=` | Các mục tương tự một mục đang xem |
+| `POST /rating` | Ghi nhận đánh giá (phản hồi tường minh) |
+| `POST /download` | Ghi nhận lượt tải (phản hồi tiềm ẩn) |
+| `GET /metrics` | Độ đo thực nghiệm + độ trễ thật của server |
+
+Ba endpoint phục vụ trực tiếp ba tab của giao diện:
+
+| Endpoint | Module |
+|---|---|
+| `GET /recommend/movie?user_id=1&n=6` | Collaborative Filtering (item-based, adjusted-cosine) |
+| `GET /recommend/document?user_id=1&n=6` | TF-IDF + TruncatedSVD + Cosine KNN |
+| `GET /recommend/newitem?user_id=5&n=6` | Content-based KNN + Hybrid switching |
+
+Và hai endpoint phụ trợ: `GET /` (trạng thái, client dùng để dò server),
+`GET /users?domain=` (vài id người dùng có thật để chọn nhanh khi demo),
+`GET /recommend/new-item?item_id=461&k=10` (bài toán ngược của cold-start:
+hàng mới này nên chào những khách nào).
+
+Mỗi mục trả về đều kèm trường `reason` giải thích bằng chính con số mô hình đã
+dùng, ví dụ:
+
+```
+Vì bạn đã đánh giá 'Full Metal Jacket (1987)' (độ tương đồng Adjusted-Cosine: 0.68)
+```
+
+### 4. Thử nhanh bằng dòng lệnh
+
+```powershell
+curl "http://localhost:8000/recommend/movie?user_id=1&n=5"
+```
+
+```powershell
+curl -X POST http://localhost:8000/rating -H "Content-Type: application/json" -d "{\"user_id\":\"1\",\"item_id\":260,\"rating\":4.5}"
+```
+
+### 5. Biến môi trường
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `MMT_DB_PATH` | `data/mmt.db` | Chỗ lưu file SQLite |
+| `MMT_MOVIE_K` | `30` | Số láng giềng của module phim |
+| `MMT_MIN_USER` / `MMT_MIN_ITEM` | `10` / `30` | Ngưỡng lọc k-core trước khi dựng ma trận |
+| `MMT_SKIP_MODELS` | — | `=1` thì khởi động không nạp mô hình (test nhanh) |
+
+---
+
+## Kiểm thử
+
+```powershell
+python tests/test_hoang_api_db.py          # 31 test: tang CSDL + 5 endpoint
+python tests/test_linh_modules.py          # 10 test: tien xu ly + goi y tai lieu
+python tests/test_hung_modules.py          #  4 test: do do danh gia + cold-start
+python tests/test_integration_and_edges.py #  6 test: tich hop + truong hop bien
+```
+
+Hai file nhân KNN tự kiểm tra khi chạy trực tiếp:
+
+```powershell
+python src/similarity.py    # 25 kiem tra
+python src/knn_core.py      # 28 kiem tra
+python src/db.py            # 10 kiem tra
+```
+
+`tests/test_integration_and_edges.py` có một test gọi API thật, mặc định bị bỏ
+qua. Muốn chạy thì bật server rồi đặt biến môi trường:
+
+```powershell
+$env:MMT_API_URL = "http://127.0.0.1:8000"; python tests/test_integration_and_edges.py
+```
 
 ---
 
@@ -112,20 +236,13 @@ Khi muốn đưa code lên `main`: vào GitHub, chọn nhánh của mình → **
 
 ## Các mốc nghiệm thu
 
-| Mốc | Hạn | Nội dung |
-|---|---|---|
-| M1 | 11/11 | Repo chạy được trên máy cả 3 người · Đề cương được duyệt · Đủ 3 nguồn dữ liệu |
-| M2 | 18/11 | `knn_core` chạy đúng trên ví dụ tính tay 5×5 · Dữ liệu đã sạch · Ch.1 ~60% |
-| M3 | 25/11 | Cả 3 module trả về được top-10 qua CLI · Ch.1 xong, Ch.2 ~80% |
-| M4 | 02/12 | Hệ thống chạy end-to-end client–server · Ch.1, 2, 3 xong |
-| M5 | 09/12 | **Feature freeze** · Đủ số liệu thực nghiệm · Ch.4 ~80% · Slide bản 1 |
-| M6 | 16/12 | Nộp quyển + mã nguồn + slide, bảo vệ |
+| Mốc | Hạn | Nội dung | Trạng thái |
+|---|---|---|---|
+| M1 | 11/11 | Repo chạy được trên máy cả 3 người · Đề cương xong · Đủ 3 nguồn dữ liệu | ✅ |
+| M2 | 18/11 | `knn_core` chạy đúng trên ví dụ tính tay 5×5 · Dữ liệu đã sạch · Lý thuyết KNN ~60% | ✅ |
+| M3 | 25/11 | Cả 3 module trả về được top-10 qua CLI · Chương 1 xong | ✅ |
+| M4 | 02/12 | Hệ thống chạy end-to-end client–server · Chương 1 và mục 2.1 xong | ✅ |
+| M5 | 09/12 | **Feature freeze** · Đủ số liệu thực nghiệm · Chương 2 ~80% · Slide bản 1 | 🔄 |
+| M6 | 16/12 | Nộp quyển + mã nguồn + slide, bảo vệ | ⬜ |
 
----
-
-## Họp nhóm
-
-- **Thứ 3** — mỗi người báo 3 câu: tuần trước làm gì / tuần này làm gì / đang bị chặn ở đâu.
-- **Thứ 7** — nghiệm thu mốc tuần, demo phần vừa làm, điều chỉnh việc tuần sau.
-
-**Định nghĩa XONG** — Code: đã merge vào `main`, chạy được trên máy người khác, có ít nhất 1 test hoặc ví dụ minh chứng. Báo cáo: đã nộp vào `docs/`, đủ hình và bảng, đã có người khác đọc soát.
+**Định nghĩa XONG** — Code: đã merge vào `main`, chạy được trên máy người khác, có ít nhất 1 test hoặc ví dụ minh chứng. Báo cáo: đã nộp vào `docs/`, đúng định dạng giảng viên quy định, đủ hình và bảng, đã có người khác đọc soát.

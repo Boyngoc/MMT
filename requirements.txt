@@ -14,6 +14,18 @@ seaborn
 fastapi
 uvicorn[standard]
 
+# httpx: FastAPI TestClient can httpx moi chay duoc
+# (tests/test_hoang_api_db.py goi API ngay trong tien trinh test,
+#  khong phai bat server truoc)
+httpx
+
+# ===== Xuat bao cao Word =====
+# python-docx: sinh file .docx cho bao cao (experiments/docx_utils.py,
+#              scripts/build_hoang_report.py, scripts/integrate_full_report.py)
+# lxml:        docx_utils dung de dung cong thuc toan OMML native cua Word
+python-docx
+lxml
+
 # ===== Notebook =====
 jupyter
 notebook
