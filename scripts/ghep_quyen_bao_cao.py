@@ -267,6 +267,89 @@ def buoc1b_chen_anh(doc: Document) -> str:
 
 
 # ==========================================================================
+# BƯỚC 1c — thay sơ đồ vẽ bằng ký tự thành ảnh
+# ==========================================================================
+# Ký tự khung (box-drawing, U+2500–U+257F). Đoạn nào chứa nhiều ký tự loại
+# này là một dòng của sơ đồ ASCII, không phải mã nguồn.
+_BOX_CHARS = re.compile(r"[─-╿]")
+
+
+def _la_dong_so_do(text: str) -> bool:
+    return len(_BOX_CHARS.findall(text)) >= 3
+
+
+def _chen_anh_sau(doc: Document, anchor_el, path: Path, caption: str,
+                  width_cm: float = 15.5):
+    """Chèn ảnh + caption ngay sau một phần tử, trả về phần tử caption."""
+    p_img = doc.add_paragraph()
+    p_img.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_img.paragraph_format.first_line_indent = Cm(0)
+    p_img.paragraph_format.space_before = Pt(6)
+    p_img.paragraph_format.space_after = Pt(3)
+    p_img.add_run().add_picture(str(path), width=Cm(width_cm))
+
+    p_cap = doc.add_paragraph()
+    p_cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_cap.paragraph_format.first_line_indent = Cm(0)
+    p_cap.paragraph_format.space_after = Pt(10)
+    _set_font(p_cap.add_run(caption), size=Pt(12), italic=True)
+
+    anchor_el.addnext(p_cap._p)
+    anchor_el.addnext(p_img._p)
+    return p_cap._p
+
+
+def buoc1c_thay_so_do(doc: Document) -> str:
+    """
+    Thay sơ đồ ASCII bằng ảnh vẽ, và bổ sung sơ đồ ERD cho mục 2.1.3.
+
+    Sơ đồ vẽ bằng ký tự buộc phải dùng font Consolas (mọi ký tự rộng bằng
+    nhau) nên vi phạm quy định "font Times New Roman" của giảng viên. Đổi
+    sang ảnh là cách duy nhất vừa giữ được hình vẽ vừa đúng quy định.
+    """
+    fig_dir = DOCS / "figures"
+    done = []
+
+    # --- a) sơ đồ kiến trúc: gộp các dòng ASCII liền nhau rồi thay 1 ảnh ---
+    img = fig_dir / "fig_kientruc_client_server.png"
+    if img.exists():
+        block: list = []
+        for p in doc.paragraphs:
+            if _la_dong_so_do(p.text):
+                block.append(p)
+            elif block:
+                break  # chỉ xử lý sơ đồ đầu tiên gặp được
+        if block:
+            _chen_anh_sau(
+                doc, block[-1]._p, img,
+                "Hình 2.0. Kiến trúc ba lớp client – server của hệ thống gợi ý.",
+            )
+            for p in block:
+                p._p.getparent().remove(p._p)
+            done.append(f"kien truc ({len(block)} dong ASCII -> 1 anh)")
+
+    # --- b) sơ đồ ERD: mục 2.1.3 có tiêu đề "(ERD)" mà chưa có sơ đồ nào ---
+    erd = fig_dir / "fig_erd_csdl.png"
+    if erd.exists():
+        already = any("Sơ đồ quan hệ thực thể" in p.text for p in doc.paragraphs)
+        if not already:
+            anchor = None
+            for p in doc.paragraphs:
+                if "docs/schema.sql" in p.text and "8 bảng" in p.text:
+                    anchor = p
+                    break
+            if anchor is not None:
+                _chen_anh_sau(
+                    doc, anchor._p, erd,
+                    "Hình 2.0. Sơ đồ quan hệ thực thể (ERD) của lược đồ "
+                    "cơ sở dữ liệu SQLite.",
+                )
+                done.append("ERD (bo sung cho muc 2.1.3)")
+
+    return "; ".join(done) if done else "khong co gi de thay"
+
+
+# ==========================================================================
 # BƯỚC 2 — đánh số lại hình và bảng
 # ==========================================================================
 def _tinh_so_moi(doc: Document) -> list[tuple[int, str, str, str]]:
@@ -750,6 +833,9 @@ def main() -> None:
 
     print("\n[1b] Chen anh chup giao dien vao muc 2.5")
     print("    " + buoc1b_chen_anh(doc))
+
+    print("\n[1c] Thay so do ASCII bang anh ve")
+    print("    " + buoc1c_thay_so_do(doc))
 
     print("\n[2a] Sua cau dan toi hinh/bang theo so moi")
     print("    " + buoc2a_sua_tham_chieu(doc, _tinh_so_moi(doc)))

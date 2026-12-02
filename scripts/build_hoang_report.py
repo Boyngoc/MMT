@@ -53,6 +53,7 @@ from experiments.docx_utils import (  # noqa: E402
     append_rich_runs,
     add_bullet,
     add_code_block,
+    add_figure,
     add_heading_h2,
     add_heading_h3,
     add_major_title,
@@ -289,21 +290,11 @@ def section_21(doc: Document, with_heading: bool = True) -> None:
         "máy gợi ý — nơi đặt nhân KNN dùng chung và ba module gợi ý. Lớp dữ liệu dùng "
         "SQLite lưu người dùng, mục, đánh giá và nhật ký tải.",
     )
-    add_code_block(doc, [
-        "┌──────────────┐   HTTP / JSON (REST)   ┌────────────────────────────┐",
-        "│   CLIENT     │ ─────────────────────▶ │   SERVER (FastAPI)         │",
-        "│   Web / JS   │                        │  ┌──────────────────────┐  │",
-        "│   3 tab      │ ◀───────────────────── │  │ Bộ máy gợi ý (KNN)   │  │",
-        "└──────────────┘    danh sách top-N     │  │ movie/newitem/doc    │  │",
-        "                                        │  └──────────┬───────────┘  │",
-        "   Cache ma trận tương đồng             │             │              │",
-        "   tính sẵn lúc khởi động               │  ┌──────────▼───────────┐  │",
-        "                                        │  │  SQLite (src/db.py)  │  │",
-        "                                        │  │  users, movies,      │  │",
-        "                                        │  │  ratings, downloads, │  │",
-        "                                        │  │  recommendation_logs │  │",
-        "                                        └──┴──────────────────────┴──┘",
-    ])
+    add_figure(
+        doc, DOCS / "figures" / "fig_kientruc_client_server.png",
+        "Hình 2.1. Kiến trúc ba lớp client – server của hệ thống gợi ý.",
+        width_cm=15.5,
+    )
     add_body(
         doc,
         "Điểm quyết định hiệu năng của kiến trúc này là chỗ đặt phần tính toán nặng. "
@@ -364,27 +355,11 @@ def section_21(doc: Document, with_heading: bool = True) -> None:
         "Lược đồ cơ sở dữ liệu được đặt tại docs/schema.sql, gồm 8 bảng chia theo ba "
         "miền dữ liệu cộng một bảng nhật ký. Sơ đồ quan hệ giữa các bảng như sau:",
     )
-    add_code_block(doc, [
-        "                        ┌───────────────┐",
-        "                        │     users     │  (domain, external_id) UNIQUE",
-        "                        │  user_id PK   │",
-        "                        └───┬───┬───┬───┘",
-        "          ┌─────────────────┘   │   └─────────────────┐",
-        "          │ 1..n                │ 1..n                │ 1..n",
-        "┌─────────▼─────────┐ ┌─────────▼──────────┐ ┌────────▼────────────┐",
-        "│   movie_ratings   │ │ product_interactions│ │ document_interactions│",
-        "│ rating 0.5–5.0    │ │ rating 1.0–5.0      │ │ weight > 0          │",
-        "│ UNIQUE(user,movie)│ │ UNIQUE(user,product)│ │ (nhieu dong/cap)    │",
-        "└─────────┬─────────┘ └─────────┬──────────┘ └────────┬────────────┘",
-        "          │ n..1                │ n..1                │ n..1",
-        "   ┌──────▼──────┐      ┌───────▼───────┐      ┌──────▼──────┐",
-        "   │   movies    │      │   products    │      │  documents  │",
-        "   └─────────────┘      └───────────────┘      └─────────────┘",
-        "",
-        "   ┌──────────────────────┐",
-        "   │ recommendation_logs  │  khong co khoa ngoai — chi ghi nhat ky",
-        "   └──────────────────────┘",
-    ])
+    add_figure(
+        doc, DOCS / "figures" / "fig_erd_csdl.png",
+        "Hình 2.2. Sơ đồ quan hệ thực thể (ERD) của lược đồ cơ sở dữ liệu SQLite.",
+        width_cm=15.5,
+    )
     add_body(
         doc,
         "Ba điểm thiết kế cần giải thích. Thứ nhất, bảng users dùng cặp "
