@@ -35,6 +35,7 @@ cho Mục lục (script không tính được số trang vì việc đó cần d
 from __future__ import annotations
 
 import copy
+import io
 import re
 import shutil
 import sys
@@ -46,7 +47,6 @@ if str(MMT_ROOT) not in sys.path:
 
 from docx import Document  # noqa: E402
 from docx.enum.text import WD_ALIGN_PARAGRAPH  # noqa: E402
-from docx.opc.constants import RELATIONSHIP_TYPE as RT  # noqa: E402
 from docx.oxml import OxmlElement  # noqa: E402
 from docx.oxml.ns import qn  # noqa: E402
 from docx.shared import Cm, Pt  # noqa: E402
@@ -134,7 +134,15 @@ def _clone_element(el, src_part, dst_part, docpr_counter: list) -> "object":
         if not rid:
             continue
         image_part = src_part.related_parts[rid]
-        blip.set(qn("r:embed"), dst_part.relate_to(image_part, RT.IMAGE))
+        # KHÔNG dùng dst_part.relate_to(image_part): làm vậy là mượn nguyên
+        # đối tượng part của file nguồn, kèm theo cả tên part của nó
+        # (/word/media/image1.png). Tên đó đụng với tên mà tài liệu đích tự
+        # cấp cho ảnh của chính nó, gói .docx sinh ra có hai entry trùng tên
+        # và khi mở lại thì một ảnh ĐÈ LÊN ảnh kia — mất hình mà không báo
+        # lỗi gì. Thay vào đó nạp lại từ dữ liệu thô để tài liệu đích tự cấp
+        # tên part mới (và tự gộp nếu trùng ảnh thật).
+        new_rid, _ = dst_part.get_or_add_image(io.BytesIO(image_part.blob))
+        blip.set(qn("r:embed"), new_rid)
 
     for docpr in new.findall(".//" + qn("wp:docPr")):
         docpr_counter[0] += 1
