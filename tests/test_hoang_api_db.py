@@ -173,6 +173,37 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertEqual([c["id"] for c in a["recommendations"]],
                          [c["id"] for c in b["recommendations"]])
 
+    def test_client_user_id_formats_accepted(self) -> None:
+        """
+        Giao diện gửi id khác nhau theo từng tab: "1" cho phim,
+        "student_01" cho tài liệu, "cust_01" cho hàng mới. Server phải nhận
+        đúng cả ba — không nhận thì client rơi về dữ liệu mô phỏng trong khi
+        thanh trạng thái vẫn báo đã kết nối.
+        """
+        cases = [
+            ("document", "student_01", "1"),
+            ("document", "student_02", "2"),
+            ("newitem", "cust_01", "1"),
+            ("newitem", "cust_03", "3"),
+            ("movie", "user_1", "1"),
+        ]
+        for domain, sent, expected in cases:
+            with self.subTest(domain=domain, user_id=sent):
+                self._skip_unless(domain)
+                r = self.client.get(f"/recommend/{domain}?user_id={sent}&n=3")
+                self.assertEqual(r.status_code, 200, r.text)
+                body = r.json()
+                self.assertEqual(body["user_id"], expected)
+                self.assertEqual(len(body["recommendations"]), 3)
+
+    def test_leading_zero_user_id(self) -> None:
+        """"01" và "1" phải là cùng một người."""
+        self._skip_unless("document")
+        a = self.client.get("/recommend/document?user_id=01&n=3").json()
+        b = self.client.get("/recommend/document?user_id=1&n=3").json()
+        self.assertEqual([c["id"] for c in a["recommendations"]],
+                         [c["id"] for c in b["recommendations"]])
+
     def test_k_is_alias_of_n(self) -> None:
         """Một số script dùng tên tham số k thay vì n."""
         self._skip_unless("movie")

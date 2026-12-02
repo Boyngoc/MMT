@@ -286,17 +286,38 @@ class DownloadIn(BaseModel):
 # ==========================================================================
 # Hàm phụ trợ
 # ==========================================================================
+# Tiền tố id mà giao diện web thực sự gửi lên, theo từng tab:
+#   tab phim      -> "1", "42"            (và "user_1" là giá trị khởi tạo)
+#   tab tài liệu  -> "student_01"
+#   tab hàng mới  -> "cust_01"
+# Danh sách lấy từ client/app.js (MOCK_DATA.*.users). Server phải chấp nhận
+# đúng những gì client gửi — không bắt client sửa theo mình.
+_USER_ID_PREFIXES = (
+    "user_", "u_", "nguoidung_",
+    "student_", "sv_", "sinhvien_",
+    "cust_", "customer_", "khach_", "kh_",
+)
+
+
 def _norm_user(user_id: str) -> str:
     """
-    Chuẩn hóa id người dùng từ client.
+    Chuẩn hóa id người dùng từ client về đúng dạng khóa trong dữ liệu.
 
-    Giao diện gửi lên cả dạng "1" và "user_1" (giá trị khởi tạo của ô chọn),
-    nên bỏ tiền tố để hai dạng cùng trỏ về một người.
+    Hai bước, cả hai đều cần thiết:
+
+    1. Bỏ tiền tố theo tab (``student_01`` -> ``01``). Thiếu bước này thì tab
+       tài liệu và tab hàng mới nhận 404 rồi âm thầm rơi về dữ liệu mô phỏng,
+       trong khi thanh trạng thái vẫn báo "đã kết nối" — rất khó phát hiện.
+    2. Bỏ số 0 ở đầu (``01`` -> ``1``). Khóa trong dữ liệu gốc là số nguyên
+       nên ``"01"`` sẽ không khớp với ``"1"``.
     """
     s = str(user_id).strip()
-    for prefix in ("user_", "u_", "nguoidung_"):
+    for prefix in _USER_ID_PREFIXES:
         if s.lower().startswith(prefix):
-            return s[len(prefix):]
+            s = s[len(prefix):]
+            break
+    if s.isdigit():
+        s = str(int(s))
     return s
 
 
