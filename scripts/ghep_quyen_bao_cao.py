@@ -1,0 +1,778 @@
+"""
+Ghép quyển báo cáo hoàn chỉnh.
+
+Chủ sở hữu: Hoàng (nhiệm vụ "ghép và biên tập toàn quyển" — Tuần 6)
+
+Script chạy 5 bước trên ``docs/BaoCao_TongHop.docx``:
+
+1. Chép mục 2.6 (Hùng viết, kèm 8 hình) từ ``docs/BaoCao_Hung_HoanChinh.docx``
+   sang đúng chỗ đang để ``[CHƯA VIẾT]``. Phần khó là hình: sao chép XML
+   thuần sẽ làm hỏng ảnh, vì ``r:embed`` trỏ tới quan hệ (relationship) của
+   file nguồn — phải mang theo cả phần ảnh và ánh xạ lại id.
+2. Đánh số lại toàn bộ caption hình và bảng theo thứ tự xuất hiện, tách theo
+   chương. Trước khi ghép, quyển đang có ba hệ đánh số lẫn nhau (Bảng 1.1,
+   Bảng B.1, Bảng 2.3) và phần của Hùng còn trùng số với phần của Hoàng.
+3. Gán outline level cho mọi tiêu đề, để Word dựng được Mục lục tự động.
+   Dùng ``w:outlineLvl`` thay vì đổi sang style Heading — giữ nguyên định
+   dạng chữ mà vẫn vào được mục lục.
+4. Chèn MỤC LỤC (field TOC thật, Word tự điền số trang), DANH MỤC HÌNH ẢNH,
+   DANH MỤC BẢNG BIỂU và DANH MỤC TỪ VIẾT TẮT — đủ các mục giảng viên yêu
+   cầu, mỗi mục ở đầu một trang riêng, tiêu đề căn giữa.
+5. Bật ``updateFields`` để Word cập nhật mục lục ngay khi mở file.
+
+Chạy (THỨ TỰ quan trọng — script này ghép bản đã có đủ nội dung):
+
+    python scripts/build_hoang_report.py      # điền mục 2.2 + Kết luận trước
+    python scripts/ghep_quyen_bao_cao.py      # rồi mới ghép và đánh số toàn quyển
+
+Script sao lưu ra ``.docx.bak`` trước khi ghi, và chạy lại được nhiều lần:
+bước nào đã làm rồi thì bỏ qua.
+
+Sau khi chạy, mở file bằng Word một lần rồi lưu lại: Word sẽ điền số trang
+cho Mục lục (script không tính được số trang vì việc đó cần dàn trang thật).
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+import shutil
+import sys
+from pathlib import Path
+
+MMT_ROOT = Path(__file__).resolve().parent.parent
+if str(MMT_ROOT) not in sys.path:
+    sys.path.insert(0, str(MMT_ROOT))
+
+from docx import Document  # noqa: E402
+from docx.enum.text import WD_ALIGN_PARAGRAPH  # noqa: E402
+from docx.opc.constants import RELATIONSHIP_TYPE as RT  # noqa: E402
+from docx.oxml import OxmlElement  # noqa: E402
+from docx.oxml.ns import qn  # noqa: E402
+from docx.shared import Cm, Pt  # noqa: E402
+
+DOCS = MMT_ROOT / "docs"
+GROUP = DOCS / "BaoCao_TongHop.docx"
+HUNG = DOCS / "BaoCao_Hung_HoanChinh.docx"
+
+FONT = "Times New Roman"
+
+# Từ viết tắt dùng trong quyển. Chỉ những từ THỰC SỰ xuất hiện mới được đưa
+# vào danh mục — danh mục liệt kê từ không có trong bài là lỗi hình thức.
+ABBREVIATIONS = [
+    ("AI", "Artificial Intelligence — Trí tuệ nhân tạo"),
+    ("ANN", "Approximate Nearest Neighbors — Tìm láng giềng gần đúng"),
+    ("API", "Application Programming Interface — Giao diện lập trình ứng dụng"),
+    ("CF", "Collaborative Filtering — Lọc cộng tác"),
+    ("CSDL", "Cơ sở dữ liệu"),
+    ("CLI", "Command Line Interface — Giao diện dòng lệnh"),
+    ("CORS", "Cross-Origin Resource Sharing — Chia sẻ tài nguyên khác nguồn"),
+    ("EDA", "Exploratory Data Analysis — Phân tích khám phá dữ liệu"),
+    ("IDF", "Inverse Document Frequency — Tần suất nghịch đảo văn bản"),
+    ("JSON", "JavaScript Object Notation — Định dạng trao đổi dữ liệu"),
+    ("KNN", "K-Nearest Neighbors — K láng giềng gần nhất"),
+    ("LSA", "Latent Semantic Analysis — Phân tích ngữ nghĩa tiềm ẩn"),
+    ("MAE", "Mean Absolute Error — Sai số tuyệt đối trung bình"),
+    ("NDCG", "Normalized Discounted Cumulative Gain — Độ đo xếp hạng chuẩn hóa"),
+    ("REST", "Representational State Transfer — Kiểu kiến trúc dịch vụ web"),
+    ("RMSE", "Root Mean Squared Error — Căn bậc hai sai số bình phương trung bình"),
+    ("SPA", "Single Page Application — Ứng dụng web một trang"),
+    ("SVD", "Singular Value Decomposition — Phân rã giá trị kỳ dị"),
+    ("SQL", "Structured Query Language — Ngôn ngữ truy vấn có cấu trúc"),
+    ("TF-IDF", "Term Frequency – Inverse Document Frequency"),
+]
+
+# Tiêu đề cấp 1 (mỗi mục ở đầu một trang mới, căn giữa)
+MAJOR_TITLES = (
+    "MỤC LỤC", "DANH MỤC HÌNH ẢNH", "DANH MỤC BẢNG BIỂU",
+    "DANH MỤC TỪ VIẾT TẮT", "MỞ ĐẦU", "KẾT LUẬN", "TÀI LIỆU THAM KHẢO",
+)
+
+CAPTION_RE = re.compile(r"^(Hình|Bảng)\s+([A-Z0-9]+(?:\.\d+)*)\.\s*(.*)$", re.DOTALL)
+
+
+# ==========================================================================
+# Tiện ích chung
+# ==========================================================================
+def _para_text(el) -> str:
+    return "".join(n.text or "" for n in el.iter(qn("w:t")))
+
+
+def _set_font(run, size=Pt(13), bold=False, italic=False):
+    run.font.name = FONT
+    run.font.size = size
+    run.bold = bold
+    run.italic = italic
+    rpr = run._r.get_or_add_rPr()
+    rfonts = rpr.find(qn("w:rFonts"))
+    if rfonts is None:
+        rfonts = OxmlElement("w:rFonts")
+        rpr.append(rfonts)
+    for attr in ("w:ascii", "w:hAnsi", "w:cs"):
+        rfonts.set(qn(attr), FONT)
+
+
+# ==========================================================================
+# BƯỚC 1 — chép mục 2.6 kèm hình
+# ==========================================================================
+def _clone_element(el, src_part, dst_part, docpr_counter: list) -> "object":
+    """
+    Nhân bản một phần tử XML sang tài liệu khác, mang theo cả ảnh.
+
+    Deepcopy thuần sẽ cho ra ảnh hỏng: thẻ ``<a:blip r:embed="rId7">`` trỏ
+    tới quan hệ số 7 CỦA FILE NGUỒN, sang file đích số đó là thứ khác hoặc
+    không tồn tại. Hàm này tìm từng ảnh, đăng ký phần ảnh đó vào tài liệu
+    đích rồi ghi lại id mới.
+
+    Đồng thời đánh lại ``wp:docPr/@id`` cho duy nhất — Word báo lỗi file
+    hỏng nếu hai đối tượng vẽ trùng id.
+    """
+    new = copy.deepcopy(el)
+
+    for blip in new.findall(".//" + qn("a:blip")):
+        rid = blip.get(qn("r:embed"))
+        if not rid:
+            continue
+        image_part = src_part.related_parts[rid]
+        blip.set(qn("r:embed"), dst_part.relate_to(image_part, RT.IMAGE))
+
+    for docpr in new.findall(".//" + qn("wp:docPr")):
+        docpr_counter[0] += 1
+        docpr.set("id", str(9000 + docpr_counter[0]))
+
+    return new
+
+
+def buoc1_chep_muc_26(doc: Document) -> str:
+    anchor = None
+    for p in doc.paragraphs:
+        if "[CHƯA VIẾT — viết mục 2.6" in p.text:
+            anchor = p
+            break
+    if anchor is None:
+        return "khong thay cho trong (co the da chep truoc do)"
+
+    src = Document(str(HUNG))
+    kids = list(src.element.body.iterchildren())
+
+    # Xác định khoảng bằng mốc văn bản, không dùng chỉ số cứng — bản của
+    # Hùng còn sửa tiếp thì script vẫn chạy đúng.
+    start = end = None
+    for i, ch in enumerate(kids):
+        if ch.tag != qn("w:p"):
+            continue
+        t = _para_text(ch).strip()
+        if start is None and t.startswith("2.6.1."):
+            start = i
+        elif start is not None and t.startswith("TÀI LIỆU THAM KHẢO"):
+            end = i
+            break
+    if start is None or end is None:
+        raise RuntimeError("Khong tim thay khoang muc 2.6 trong ban cua Hung")
+
+    block = kids[start:end]
+    counter = [0]
+    cursor = anchor._p
+    n_img = 0
+    for el in block:
+        n_img += len(el.findall(".//" + qn("a:blip")))
+        clone = _clone_element(el, src.part, doc.part, counter)
+        cursor.addnext(clone)
+        cursor = clone
+    anchor._p.getparent().remove(anchor._p)
+
+    n_p = sum(1 for e in block if e.tag == qn("w:p"))
+    n_t = sum(1 for e in block if e.tag == qn("w:tbl"))
+    return f"da chep {len(block)} phan tu ({n_p} doan, {n_t} bang, {n_img} hinh)"
+
+
+# ==========================================================================
+# BƯỚC 1b — chèn ảnh chụp màn hình vào mục 2.5
+# ==========================================================================
+# Mục 2.5 (Linh viết) để sẵn 4 ô trống kiểu "[HÌNH 2.5.x: ...]" chờ ảnh chụp
+# giao diện. Ảnh được chụp từ hệ thống chạy thật (server FastAPI + client
+# web), lưu ở docs/figures/. Số hiệu ở đây chỉ là tạm — bước 2 đánh số lại
+# toàn quyển theo thứ tự xuất hiện.
+SCREENSHOTS = [
+    ("[HÌNH 2.5.1",
+     "fig_ui_01_tab_phim.png",
+     "Giao diện tab Gợi ý xem phim — Top-6 cho User 1 lấy trực tiếp từ server "
+     "FastAPI, mỗi thẻ kèm hộp giải thích lý do gợi ý."),
+    ("[HÌNH 2.5.2",
+     "fig_ui_02_tab_tailieu.png",
+     "Giao diện tab Gợi ý tài liệu download (TF-IDF + Cosine KNN) với điểm phù "
+     "hợp và độ tương đồng nội dung của từng tài liệu."),
+    ("[HÌNH 2.5.3",
+     "fig_ui_03_tab_hangmoi.png",
+     "Giao diện tab Gợi ý hàng mới (Content-based + Hybrid switching), nhãn "
+     "chiến lược item_cf_hybrid hiển thị ngay trên thẻ kết quả."),
+    ("[HÌNH 2.5.4",
+     "fig_ui_04_the_ket_qua.png",
+     "Cấu trúc một thẻ kết quả: thứ hạng, thể loại, điểm dự đoán và khối giải "
+     "thích (Explainable AI) trích đúng con số mô hình đã dùng."),
+]
+
+
+def buoc1b_chen_anh(doc: Document) -> str:
+    fig_dir = DOCS / "figures"
+    inserted, missing = 0, []
+
+    for marker, filename, caption in SCREENSHOTS:
+        target = None
+        for tbl in doc.tables:
+            text = " ".join(c.text for r in tbl.rows for c in r.cells)
+            if marker in text:
+                target = tbl
+                break
+        if target is None:
+            continue  # đã chèn ở lần chạy trước
+
+        path = fig_dir / filename
+        if not path.exists():
+            missing.append(filename)
+            continue
+
+        # Tạo ở cuối tài liệu rồi dời lên — python-docx chỉ biết thêm vào
+        # cuối, nhưng add_picture lo đúng phần ảnh và quan hệ cho mình.
+        p_img = doc.add_paragraph()
+        p_img.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_img.paragraph_format.first_line_indent = Cm(0)
+        p_img.paragraph_format.space_after = Pt(3)
+        p_img.add_run().add_picture(str(path), width=Cm(15.0))
+
+        p_cap = doc.add_paragraph()
+        p_cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_cap.paragraph_format.first_line_indent = Cm(0)
+        p_cap.paragraph_format.space_after = Pt(10)
+        _set_font(p_cap.add_run(f"Hình 2.0. {caption}"), size=Pt(12), italic=True)
+
+        target._tbl.addnext(p_cap._p)
+        target._tbl.addnext(p_img._p)
+        target._tbl.getparent().remove(target._tbl)
+        inserted += 1
+
+    if missing:
+        return f"chen {inserted} anh; THIEU file: {', '.join(missing)}"
+    if inserted == 0:
+        return "khong con o trong nao (da chen truoc do)"
+    return f"da thay {inserted} o trong bang anh chup that"
+
+
+# ==========================================================================
+# BƯỚC 2 — đánh số lại hình và bảng
+# ==========================================================================
+def _tinh_so_moi(doc: Document) -> list[tuple[int, str, str, str]]:
+    """
+    Tính trước số mới cho từng caption mà CHƯA sửa gì.
+
+    Trả về [(vi_tri_doan, "Hình"/"Bảng", so_cu, so_moi), ...]. Cần biết
+    trước bản đồ số cũ → số mới thì mới sửa được các câu dẫn trong bài
+    ("xem Hình 2.5") cho khớp.
+    """
+    chapter = 0
+    counters = {"Hình": 0, "Bảng": 0}
+    out: list[tuple[int, str, str, str]] = []
+    for i, p in enumerate(doc.paragraphs):
+        text = p.text.strip()
+        if not text:
+            continue
+        m_chap = re.match(r"^CHƯƠNG\s+(\d+)", text)
+        if m_chap:
+            chapter = int(m_chap.group(1))
+            counters = {"Hình": 0, "Bảng": 0}
+            continue
+        m = CAPTION_RE.match(text)
+        if not m:
+            continue
+        kind, old = m.group(1), m.group(2)
+        counters[kind] += 1
+        chap = chapter if chapter else 1
+        out.append((i, kind, old, f"{chap}.{counters[kind]}"))
+    return out
+
+
+def buoc2a_sua_tham_chieu(doc: Document, mapping: list) -> str:
+    """
+    Cập nhật các câu dẫn trong bài theo số hiệu mới.
+
+    Chỗ khó: số cũ bị trùng. "Bảng 2.3" vừa là bảng của mục 2.2 (Hoàng) vừa
+    là bảng của mục 2.6 (Hùng), vì trước khi ghép hai người đánh số độc lập.
+    Nên không tra được bằng bản đồ phẳng — phải chọn caption có cùng số cũ
+    mà GẦN câu dẫn nhất trong tài liệu. Câu dẫn luôn nằm cạnh bảng/hình nó
+    nói tới, nên cách này cho kết quả đúng.
+    """
+    by_old: dict[tuple[str, str], list[tuple[int, str]]] = {}
+    for pos, kind, old, new in mapping:
+        by_old.setdefault((kind, old), []).append((pos, new))
+
+    pattern = re.compile(
+        r"(Hình|Bảng)\s+(\d+\.\d+)(\s*[–—-]\s*(\d+\.\d+))?"
+    )
+    caption_positions = {pos for pos, _, _, _ in mapping}
+    changed = 0
+
+    for i, p in enumerate(doc.paragraphs):
+        if i in caption_positions:
+            continue  # caption do bước 2b lo
+        text = p.text
+        if not text or ("Hình" not in text and "Bảng" not in text):
+            continue
+
+        def _lookup(kind: str, old: str) -> str | None:
+            cands = by_old.get((kind, old))
+            if not cands:
+                return None
+            return min(cands, key=lambda c: abs(c[0] - i))[1]
+
+        def _sub(m: re.Match) -> str:
+            kind, first, rng, second = m.group(1), m.group(2), m.group(3), m.group(4)
+            new_first = _lookup(kind, first)
+            if new_first is None:
+                return m.group(0)
+            out = f"{kind} {new_first}"
+            if rng:
+                new_second = _lookup(kind, second) or second
+                sep = rng.strip()[0]
+                out += f" {sep} {new_second}"
+            return out
+
+        new_text = pattern.sub(_sub, text)
+        if new_text == text:
+            continue
+
+        runs = list(p.runs)
+        if not runs:
+            continue
+        keep = runs[0]
+        bold, italic = bool(keep.bold), bool(keep.italic)
+        size = keep.font.size or Pt(13)
+        for r in runs:
+            r._r.getparent().remove(r._r)
+        _set_font(p.add_run(new_text), size=size, bold=bold, italic=italic)
+        changed += 1
+
+    return f"cap nhat {changed} doan co cau dan toi hinh/bang"
+
+
+def buoc2_danh_so_lai(doc: Document) -> str:
+    chapter = 0
+    counters = {"Hình": 0, "Bảng": 0}
+    changed = 0
+    figures: list[str] = []
+    tables: list[str] = []
+
+    for p in doc.paragraphs:
+        text = p.text.strip()
+        if not text:
+            continue
+
+        m_chap = re.match(r"^CHƯƠNG\s+(\d+)", text)
+        if m_chap:
+            chapter = int(m_chap.group(1))
+            counters = {"Hình": 0, "Bảng": 0}
+            continue
+
+        m = CAPTION_RE.match(text)
+        if not m:
+            continue
+        kind, _old, title = m.group(1), m.group(2), m.group(3)
+        counters[kind] += 1
+        chap = chapter if chapter else 1
+        new_text = f"{kind} {chap}.{counters[kind]}. {title}"
+
+        if new_text != text:
+            changed += 1
+        # gộp về một run, giữ định dạng của run đầu tiên
+        runs = list(p.runs)
+        if runs:
+            keep = runs[0]
+            bold, italic = bool(keep.bold), bool(keep.italic)
+            size = keep.font.size or Pt(12)
+            for r in runs:
+                r._r.getparent().remove(r._r)
+            run = p.add_run(new_text)
+            _set_font(run, size=size, bold=bold, italic=italic)
+        else:
+            run = p.add_run(new_text)
+            _set_font(run, size=Pt(12), italic=True)
+
+        (figures if kind == "Hình" else tables).append(new_text)
+
+    buoc2_danh_so_lai.figures = figures   # type: ignore[attr-defined]
+    buoc2_danh_so_lai.tables = tables     # type: ignore[attr-defined]
+    return (f"{len(figures)} hinh, {len(tables)} bang "
+            f"(doi so {changed} caption)")
+
+
+# ==========================================================================
+# BƯỚC 3 — gán outline level cho tiêu đề
+# ==========================================================================
+def _set_outline_el(p_el, level: int) -> None:
+    """Gán outline level trực tiếp trên phần tử <w:p>."""
+    ppr = p_el.find(qn("w:pPr"))
+    if ppr is None:
+        ppr = OxmlElement("w:pPr")
+        p_el.insert(0, ppr)
+    for old in ppr.findall(qn("w:outlineLvl")):
+        ppr.remove(old)
+    el = OxmlElement("w:outlineLvl")
+    el.set(qn("w:val"), str(level))
+    ppr.append(el)
+
+
+def _clear_outline_el(p_el) -> None:
+    ppr = p_el.find(qn("w:pPr"))
+    if ppr is None:
+        return
+    for old in ppr.findall(qn("w:outlineLvl")):
+        ppr.remove(old)
+
+
+def _set_outline(p, level: int) -> None:
+    _set_outline_el(p._p, level)
+
+
+def buoc3_outline(doc: Document) -> str:
+    counts = {0: 0, 1: 0, 2: 0}
+    for p in doc.paragraphs:
+        text = p.text.strip()
+        if not text or CAPTION_RE.match(text):
+            continue  # caption không phải tiêu đề
+
+        level = None
+        if text == "MỤC LỤC":
+            # mục lục không tự liệt kê chính nó
+            _clear_outline_el(p._p)
+            continue
+        if text in MAJOR_TITLES or re.match(r"^CHƯƠNG\s+\d+", text):
+            level = 0
+        else:
+            m = re.match(r"^(\d+)\.(\d+)\.(\d+)\.\s+\S", text)
+            if m:
+                level = 2
+            else:
+                m = re.match(r"^(\d+)\.(\d+)\.\s+\S", text)
+                if m:
+                    level = 1
+        if level is None:
+            continue
+        _set_outline(p, level)
+        counts[level] += 1
+    return f"cap 1: {counts[0]}, cap 2: {counts[1]}, cap 3: {counts[2]}"
+
+
+# ==========================================================================
+# BƯỚC 3b — tách tiêu đề khỏi nội dung dính liền
+# ==========================================================================
+def _tach_tieu_de(p_el) -> bool:
+    """
+    Tách một đoạn kiểu "2.4.1. Tiêu đề:<ngắt dòng>Nội dung…" thành hai đoạn.
+
+    Vài mục trong bản ghép cũ gộp tiêu đề và đoạn văn vào chung một đoạn,
+    ngăn nhau bằng ngắt dòng mềm (``<w:br/>``) chứ không phải hai đoạn riêng.
+    Nhìn trên Word thì giống nhau, nhưng mục lục sẽ lôi nguyên cả đoạn văn
+    vào làm tên mục — dài cả chục dòng. Hàm này cắt tại ngắt dòng đầu tiên,
+    giữ nguyên từng chữ của nội dung.
+    """
+    host = br = None
+    for r in p_el.findall(qn("w:r")):
+        found = r.find(qn("w:br"))
+        if found is not None:
+            host, br = r, found
+            break
+    if br is None:
+        return False
+
+    new_p = OxmlElement("w:p")
+    ppr = p_el.find(qn("w:pPr"))
+    if ppr is not None:
+        new_ppr = copy.deepcopy(ppr)
+        for o in new_ppr.findall(qn("w:outlineLvl")):
+            new_ppr.remove(o)  # phần thân không phải tiêu đề
+        new_p.append(new_ppr)
+
+    children = list(host)
+    tail = children[children.index(br) + 1:]
+    host.remove(br)
+    if tail:
+        new_r = OxmlElement("w:r")
+        rpr = host.find(qn("w:rPr"))
+        if rpr is not None:
+            new_r.append(copy.deepcopy(rpr))
+        for child in tail:
+            host.remove(child)
+            new_r.append(child)
+        new_p.append(new_r)
+
+    sib = host.getnext()
+    while sib is not None:
+        nxt = sib.getnext()
+        p_el.remove(sib)
+        new_p.append(sib)
+        sib = nxt
+
+    if len(new_p.findall(qn("w:r"))) == 0:
+        return False  # không có gì phía sau, chỉ cần bỏ ngắt dòng
+    p_el.addnext(new_p)
+    return True
+
+
+def buoc3b_tach_tieu_de(doc: Document) -> str:
+    """Chỉ đụng tới đoạn ĐÃ được nhận là tiêu đề ở bước 3."""
+    done = []
+    for p in list(doc.paragraphs):
+        ppr = p._p.find(qn("w:pPr"))
+        if ppr is None or ppr.find(qn("w:outlineLvl")) is None:
+            continue
+        if p._p.find(qn("w:r")) is None:
+            continue
+        if not p._p.findall(".//" + qn("w:br")):
+            continue
+        title = p.text.strip().split("\n")[0]
+        if _tach_tieu_de(p._p):
+            done.append(title[:52])
+    if not done:
+        return "khong co tieu de nao bi dinh noi dung"
+    return f"da tach {len(done)} tieu de: " + "; ".join(done[:3]) + (" ..." if len(done) > 3 else "")
+
+
+# ==========================================================================
+# BƯỚC 4 — dựng các danh mục đầu quyển
+# ==========================================================================
+def _new_para(after_el, alignment=WD_ALIGN_PARAGRAPH.LEFT, page_break=False):
+    p = OxmlElement("w:p")
+    after_el.addnext(p)
+    ppr = OxmlElement("w:pPr")
+    p.append(ppr)
+    if page_break:
+        r = OxmlElement("w:r")
+        br = OxmlElement("w:br")
+        br.set(qn("w:type"), "page")
+        r.append(br)
+        p.append(r)
+    jc = OxmlElement("w:jc")
+    jc.set(qn("w:val"), {WD_ALIGN_PARAGRAPH.CENTER: "center",
+                         WD_ALIGN_PARAGRAPH.LEFT: "left"}[alignment])
+    ppr.append(jc)
+    return p
+
+
+def _add_text(p_el, text, size=Pt(13), bold=False, italic=False):
+    r = OxmlElement("w:r")
+    rpr = OxmlElement("w:rPr")
+    rfonts = OxmlElement("w:rFonts")
+    for a in ("w:ascii", "w:hAnsi", "w:cs"):
+        rfonts.set(qn(a), FONT)
+    rpr.append(rfonts)
+    if bold:
+        rpr.append(OxmlElement("w:b"))
+    if italic:
+        rpr.append(OxmlElement("w:i"))
+    sz = OxmlElement("w:sz")
+    sz.set(qn("w:val"), str(int(size.pt * 2)))
+    rpr.append(sz)
+    r.append(rpr)
+    t = OxmlElement("w:t")
+    t.set(qn("xml:space"), "preserve")
+    t.text = text
+    r.append(t)
+    p_el.append(r)
+    return r
+
+
+def _add_toc_field(p_el) -> None:
+    """Chèn field TOC thật — Word tự dựng mục lục kèm số trang."""
+    def _run(child):
+        r = OxmlElement("w:r")
+        r.append(child)
+        p_el.append(r)
+
+    begin = OxmlElement("w:fldChar")
+    begin.set(qn("w:fldCharType"), "begin")
+    begin.set(qn("w:dirty"), "true")
+    _run(begin)
+
+    instr = OxmlElement("w:instrText")
+    instr.set(qn("xml:space"), "preserve")
+    instr.text = r' TOC \o "1-3" \h \z \u '
+    _run(instr)
+
+    sep = OxmlElement("w:fldChar")
+    sep.set(qn("w:fldCharType"), "separate")
+    _run(sep)
+
+    _add_text(p_el, "Mở file bằng Word rồi bấm Ctrl+A, F9 để điền mục lục.",
+              italic=True)
+
+    end = OxmlElement("w:fldChar")
+    end.set(qn("w:fldCharType"), "end")
+    _run(end)
+
+
+def buoc4_danh_muc(doc: Document, figures: list[str], tables: list[str]) -> str:
+    # tìm đoạn "MỤC LỤC" đã có sẵn; các danh mục chèn ngay sau nó
+    muc_luc = None
+    for p in doc.paragraphs:
+        if p.text.strip() == "MỤC LỤC":
+            muc_luc = p
+            break
+    if muc_luc is None:
+        return "khong thay tieu de MUC LUC"
+
+    # dọn phần đã chèn ở lần chạy trước (để chạy lại không nhân đôi)
+    removed = 0
+    nxt = muc_luc._p.getnext()
+    while nxt is not None and nxt.tag == qn("w:p"):
+        t = _para_text(nxt).strip()
+        if t.startswith("MỞ ĐẦU"):
+            break
+        is_generated = (
+            t in ("DANH MỤC HÌNH ẢNH", "DANH MỤC BẢNG BIỂU", "DANH MỤC TỪ VIẾT TẮT")
+            or CAPTION_RE.match(t)
+            or t.startswith("Mở file bằng Word")
+            or nxt.findall(".//" + qn("w:instrText"))
+            or (t == "" and removed > 0)
+        )
+        following = nxt.getnext()
+        if is_generated:
+            nxt.getparent().remove(nxt)
+            removed += 1
+        nxt = following
+
+    cursor = muc_luc._p
+
+    # --- field mục lục ---
+    p = _new_para(cursor)
+    _add_toc_field(p)
+    cursor = p
+
+    # --- danh mục hình ---
+    cursor = _new_para(cursor, WD_ALIGN_PARAGRAPH.CENTER, page_break=True)
+    _add_text(cursor, "DANH MỤC HÌNH ẢNH", size=Pt(15), bold=True)
+    _set_outline_el(cursor, 0)
+    if figures:
+        for cap in figures:
+            cursor = _new_para(cursor)
+            _add_text(cursor, cap, size=Pt(13))
+    else:
+        cursor = _new_para(cursor)
+        _add_text(cursor, "(chưa có hình)", italic=True)
+
+    # --- danh mục bảng ---
+    cursor = _new_para(cursor, WD_ALIGN_PARAGRAPH.CENTER, page_break=True)
+    _add_text(cursor, "DANH MỤC BẢNG BIỂU", size=Pt(15), bold=True)
+    _set_outline_el(cursor, 0)
+    for cap in tables:
+        cursor = _new_para(cursor)
+        _add_text(cursor, cap, size=Pt(13))
+
+    # --- danh mục từ viết tắt ---
+    full_text = "\n".join(p.text for p in doc.paragraphs)
+    used = [(a, m) for a, m in ABBREVIATIONS
+            if re.search(r"\b" + re.escape(a) + r"\b", full_text)]
+    cursor = _new_para(cursor, WD_ALIGN_PARAGRAPH.CENTER, page_break=True)
+    _add_text(cursor, "DANH MỤC TỪ VIẾT TẮT", size=Pt(15), bold=True)
+    _set_outline_el(cursor, 0)
+    for abbr, meaning in used:
+        cursor = _new_para(cursor)
+        _add_text(cursor, abbr + "\t", bold=True)
+        _add_text(cursor, meaning)
+
+    return (f"muc luc (field TOC) · {len(figures)} hinh · {len(tables)} bang · "
+            f"{len(used)} tu viet tat"
+            + (f" · don {removed} doan cu" if removed else ""))
+
+
+# ==========================================================================
+# BƯỚC 5 — bật cập nhật field khi mở file
+# ==========================================================================
+def buoc4b_don_ghi_chu(doc: Document) -> str:
+    """
+    Bỏ các dòng "[Ghi chú biên tập: ...]" khỏi bản nộp.
+
+    Đây là ghi chú nội bộ trong lúc ghép ("nội dung lấy từ phần B.2 của
+    Hùng", "mục này chưa viết"...). Người chấm không cần đọc, và để lại thì
+    thành lỗi hình thức. Lịch sử Git vẫn giữ đủ xuất xứ từng phần nên không
+    mất thông tin gì.
+    """
+    removed = []
+    for p in list(doc.paragraphs):
+        t = p.text.strip()
+        if t.startswith("[Ghi chú biên tập"):
+            removed.append(t[:60])
+            p._p.getparent().remove(p._p)
+    if not removed:
+        return "khong con ghi chu noi bo"
+    return f"da bo {len(removed)} ghi chu bien tap noi bo"
+
+
+def buoc5_update_fields(doc: Document) -> str:
+    settings = doc.settings.element
+    for old in settings.findall(qn("w:updateFields")):
+        settings.remove(old)
+    el = OxmlElement("w:updateFields")
+    el.set(qn("w:val"), "true")
+    settings.append(el)
+    return "da bat (Word se hoi cap nhat muc luc khi mo file)"
+
+
+# ==========================================================================
+def main() -> None:
+    # Console Windows mac dinh dung cp1252, in tieng Viet se vo. Doi sang
+    # utf-8 de bao cao tien trinh doc duoc.
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, OSError):
+        pass
+
+    print("=" * 72)
+    print("GHEP QUYEN BAO CAO HOAN CHINH")
+    print("=" * 72)
+
+    if not GROUP.exists():
+        raise FileNotFoundError(GROUP)
+    backup = GROUP.with_suffix(".docx.bak")
+    shutil.copy2(GROUP, backup)
+    print(f"\nSao luu: {backup.name}")
+
+    doc = Document(str(GROUP))
+
+    print("\n[1] Chep muc 2.6 tu ban cua Hung")
+    print("    " + buoc1_chep_muc_26(doc))
+
+    print("\n[1b] Chen anh chup giao dien vao muc 2.5")
+    print("    " + buoc1b_chen_anh(doc))
+
+    print("\n[2a] Sua cau dan toi hinh/bang theo so moi")
+    print("    " + buoc2a_sua_tham_chieu(doc, _tinh_so_moi(doc)))
+
+    print("\n[2b] Danh so lai hinh va bang")
+    print("    " + buoc2_danh_so_lai(doc))
+    figures = buoc2_danh_so_lai.figures   # type: ignore[attr-defined]
+    tables = buoc2_danh_so_lai.tables     # type: ignore[attr-defined]
+
+    print("\n[3] Gan outline level cho tieu de")
+    print("    " + buoc3_outline(doc))
+
+    print("\n[3b] Tach tieu de khoi noi dung dinh lien")
+    print("    " + buoc3b_tach_tieu_de(doc))
+
+    print("\n[4] Dung cac danh muc dau quyen")
+    print("    " + buoc4_danh_muc(doc, figures, tables))
+
+    print("\n[4b] Don ghi chu bien tap noi bo")
+    print("    " + buoc4b_don_ghi_chu(doc))
+
+    print("\n[5] Bat cap nhat field")
+    print("    " + buoc5_update_fields(doc))
+
+    doc.save(str(GROUP))
+    size = GROUP.stat().st_size
+    print(f"\nDa ghi: {GROUP.relative_to(MMT_ROOT)}  ({size:,} bytes)")
+    print("=" * 72)
+    print("XONG — mo bang Word mot lan de dien so trang cho Muc luc.")
+    print("=" * 72)
+
+
+if __name__ == "__main__":
+    main()
