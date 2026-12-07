@@ -37,6 +37,10 @@ class RecommendationItem:
     score: float
     strategy: str
     reason: str
+    # Diem truoc khi kep ve [1, 5]. Bang score o hau het cac muc; chi khac khi
+    # cong thuc mean-centered cho ket qua vuot tran, va khi do day la con so
+    # duy nhat con phan biet duoc thu tu giua cac muc deu hien 5.00.
+    score_raw: float = 0.0
 
 
 def _cosine_similarity_matrix(vectors: np.ndarray) -> np.ndarray:
@@ -280,6 +284,23 @@ class NewItemRecommender:
         k: Optional[int] = None,
     ) -> Tuple[float, str, str]:
         """Predict affinity score (1..5 scale) via Hybrid Switching (Content KNN vs Item-CF)."""
+        pred, strategy, reason = self._predict_raw(user_id, item_id, k=k)
+        return float(np.clip(pred, 1.0, 5.0)), strategy, reason
+
+    def _predict_raw(
+        self,
+        user_id: int,
+        item_id: int,
+        k: Optional[int] = None,
+    ) -> Tuple[float, str, str]:
+        """Diem du doan THO, chua kep ve [1, 5].
+
+        Cong thuc mean-centered Item-CF co the cho ket qua >5 khi diem trung
+        binh cua san pham da cao ma nguoi dung lai cham cac lang gieng cao hon
+        muc trung binh cua chung. Kep tran o day se bien moi muc do thanh
+        dung 5.0 va lam mat hoan toan thu tu xep hang, nen ban tho duoc giu
+        rieng de xep hang; ban kep tran chi dung khi tra ve diem du doan.
+        """
         if user_id not in self.uid_to_idx or item_id not in self.pid_to_idx:
             return self.global_mean_rating, "fallback_global_mean", "User hoac san pham chua co du lieu"
 
@@ -311,7 +332,7 @@ class NewItemRecommender:
             best_nb = int(top_items[0])
             nb_name = str(self.products_df.loc[best_nb, "name"])
             reason = f"Hang moi tuong dong '{nb_name}' (cos_sim={top_sims[0]:.3f})"
-            return float(np.clip(pred, 1.0, 5.0)), "content_knn_cold_start", reason
+            return pred, "content_knn_cold_start", reason
 
         # Hybrid / Item-based CF KNN for warm items
         cf_sims = self.cf_sim[i_idx, rated_items]
@@ -325,7 +346,7 @@ class NewItemRecommender:
             denom = float(np.sum(top_sims))
             pred = float(np.dot(top_sims, user_ratings[top_items]) / denom) if denom > 0 else float(self.item_mean_ratings[i_idx])
             nb_name = str(self.products_df.loc[int(top_items[0]), "name"])
-            return float(np.clip(pred, 1.0, 5.0)), "content_knn_sparse_fallback", f"Goi y noi dung theo '{nb_name}'"
+            return pred, "content_knn_sparse_fallback", f"Goi y noi dung theo '{nb_name}'"
 
         cand_items = rated_items[pos_mask]
         cand_sims = cf_sims[pos_mask]
@@ -339,7 +360,7 @@ class NewItemRecommender:
         best_nb = int(top_items[0])
         nb_name = str(self.products_df.loc[best_nb, "name"])
         reason = f"Khach hang thich '{nb_name}' thuong chon SP nay (cf_sim={top_sims[0]:.3f})"
-        return float(np.clip(pred, 1.0, 5.0)), "item_cf_hybrid", reason
+        return pred, "item_cf_hybrid", reason
 
     def recommend_items_for_user(
         self,
@@ -362,19 +383,26 @@ class NewItemRecommender:
             if include_new_only and int(row["is_new_item"]) != 1:
                 continue
             pid = int(row["product_id"])
-            score, strategy, reason = self.predict_user_item_score(user_id, pid, k=k)
+            raw, strategy, reason = self._predict_raw(user_id, pid, k=k)
             candidates.append(
-                RecommendationItem(
-                    target_id=pid,
-                    name=str(row["name"]),
-                    score=round(score, 4),
-                    strategy=strategy,
-                    reason=reason,
+                (
+                    raw,
+                    RecommendationItem(
+                        target_id=pid,
+                        name=str(row["name"]),
+                        score=round(float(np.clip(raw, 1.0, 5.0)), 4),
+                        strategy=strategy,
+                        reason=reason,
+                        score_raw=round(float(raw), 4),
+                    ),
                 )
             )
 
-        candidates.sort(key=lambda x: x.score, reverse=True)
-        return candidates[:top_n]
+        # Xep hang theo diem THO: neu xep theo score da kep tran thi moi muc
+        # vuot 5.0 deu bang nhau va top-N roi vao thu tu product_id, tuc mat
+        # thu tu uu tien thuc su.
+        candidates.sort(key=lambda pair: pair[0], reverse=True)
+        return [item for _, item in candidates[:top_n]]
 
 
 def load_data(data_dir: Path = DEFAULT_DATA_DIR) -> Tuple[pd.DataFrame, pd.DataFrame]:

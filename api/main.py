@@ -468,6 +468,21 @@ def _doc_cards(user_id: str, n: int) -> List[Dict[str, Any]]:
     return cards
 
 
+def _newitem_score_label(item) -> str:
+    """
+    Nhãn điểm của tab Hàng mới.
+
+    Điểm dự đoán bị kẹp về thang 1..5, nên những mục mà công thức
+    mean-centered Item-CF cho kết quả vượt trần đều hiện đúng 5.00 và trông
+    như nhau. Thứ tự xếp hạng thì vẫn đúng (xếp theo điểm thô), nên nhãn kèm
+    luôn điểm thô để người xem thấy được mục nào thực sự nhỉnh hơn.
+    """
+    raw = float(getattr(item, "score_raw", 0.0) or 0.0)
+    if raw > item.score + 5e-4:
+        return f"Điểm dự đoán: {item.score:.2f} (thô {raw:.2f} · {item.strategy})"
+    return f"Điểm dự đoán: {item.score:.2f} ({item.strategy})"
+
+
 def _newitem_cards(user_id: int, n: int) -> List[Dict[str, Any]]:
     rec = ENGINES.newitem
     try:
@@ -494,7 +509,7 @@ def _newitem_cards(user_id: int, n: int) -> List[Dict[str, Any]]:
                    and int(info["is_new_item"]) == 1 else "")
             ).strip(),
             "tags": [t.strip() for t in tags.split(",") if t.strip()][:4],
-            "scoreLabel": f"Điểm dự đoán: {item.score:.2f} ({item.strategy})",
+            "scoreLabel": _newitem_score_label(item),
             "reason": item.reason,
             "score": item.score,
         })
