@@ -10,6 +10,7 @@ Yêu cầu áp dụng
    Chương 1 · Chương 2 · Kết luận · Tài liệu tham khảo.
 2. Font Times New Roman, cỡ 13, căn đều hai bên, thụt đầu dòng 1 cm.
 3. Tiêu đề in đậm; các tiêu đề CÙNG CẤP dùng CÙNG MỘT định dạng.
+4. Đánh số trang ở footer (căn giữa), trang bìa không đánh số.
 
 Quy ước định dạng tiêu đề sau khi chuẩn hóa
 -------------------------------------------
@@ -143,6 +144,92 @@ def _has_code(p) -> bool:
     return any((r.font.name or "") in KEEP_FONTS for r in p.runs)
 
 
+def _run_field(p, instr: str) -> None:
+    """
+    Chèn một field Word vào đoạn, ví dụ ``instr=" PAGE "``.
+
+    Số trang không thể ghi thành chữ sẵn: nó phụ thuộc cách Word dàn trang.
+    Phải chèn field để Word tự tính khi mở và khi in.
+    """
+    def _add(child):
+        r = OxmlElement("w:r")
+        rpr = OxmlElement("w:rPr")
+        rfonts = OxmlElement("w:rFonts")
+        for a in ("w:ascii", "w:hAnsi", "w:cs"):
+            rfonts.set(qn(a), FONT)
+        rpr.append(rfonts)
+        sz = OxmlElement("w:sz")
+        sz.set(qn("w:val"), "26")          # 13 pt
+        rpr.append(sz)
+        r.append(rpr)
+        r.append(child)
+        p._p.append(r)
+
+    begin = OxmlElement("w:fldChar")
+    begin.set(qn("w:fldCharType"), "begin")
+    _add(begin)
+
+    it = OxmlElement("w:instrText")
+    it.set(qn("xml:space"), "preserve")
+    it.text = instr
+    _add(it)
+
+    sep = OxmlElement("w:fldChar")
+    sep.set(qn("w:fldCharType"), "separate")
+    _add(sep)
+
+    t = OxmlElement("w:t")
+    t.text = "1"                            # giá trị tạm, Word tính lại
+    _add(t)
+
+    end = OxmlElement("w:fldChar")
+    end.set(qn("w:fldCharType"), "end")
+    _add(end)
+
+
+def _don_doan(p) -> None:
+    """Xoá hết run trong đoạn — để chạy lại script không nhân đôi số trang."""
+    for r in list(p._p.findall(qn("w:r"))):
+        p._p.remove(r)
+
+
+def them_so_trang(doc: Document) -> str:
+    """
+    Đánh số trang ở footer, căn giữa, Times New Roman 13.
+
+    Giảng viên yêu cầu "mỗi mục nằm ở đầu của 1 trang mới" và có Mục lục —
+    cả hai chỉ kiểm tra được khi quyển có số trang. Bản dựng trước không có
+    footer nào nên cả quyển không đánh số.
+
+    Trang bìa không đánh số: bật ``titlePg`` rồi để footer trang đầu trống.
+    Số trang vẫn tính từ bìa là 1, nên MỤC LỤC là trang 2 — đúng thông lệ.
+    """
+    done = 0
+    for sec in doc.sections:
+        sec.different_first_page_header_footer = True
+
+        footer = sec.footer
+        footer.is_linked_to_previous = False
+        p = footer.paragraphs[0] if footer.paragraphs else footer.add_paragraph()
+        _don_doan(p)
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        pf = p.paragraph_format
+        pf.first_line_indent = Cm(0)
+        pf.space_before = Pt(0)
+        pf.space_after = Pt(0)
+        _run_field(p, " PAGE ")
+
+        # footer riêng cho trang bìa: để trống
+        first = sec.first_page_footer
+        first.is_linked_to_previous = False
+        fp = first.paragraphs[0] if first.paragraphs else first.add_paragraph()
+        _don_doan(fp)
+        fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+        done += 1
+    return f"{done} section: footer giua, TNR 13, bia khong so"
+
+
 # --------------------------------------------------------------------------
 def chuan_hoa(doc: Document) -> dict:
     paras = doc.paragraphs
@@ -205,12 +292,25 @@ def chuan_hoa(doc: Document) -> dict:
     report["tieu_de_cap3"] = f"{lv3} doan -> 13pt dam, can trai"
 
     # ---- 3. Thân bài: Times New Roman 13, căn đều, thụt 1 cm -------------
-    body, captions, skipped_code = 0, 0, 0
+    body, captions, skipped_code, front = 0, 0, 0, 0
     for i, p in enumerate(paras):
         text = p.text.strip()
         if not text:
             continue
         if _is_major(text) or _outline_level(p) is not None:
+            continue
+
+        # Front matter PHẢI xét trước caption: các dòng trong Danh mục hình
+        # ảnh và Danh mục bảng biểu cũng có dạng "Hình 2.1. ..." nên khớp
+        # CAPTION_RE. Nếu để nhánh caption xét trước thì nó cướp mất và cả
+        # hai danh mục bị căn giữa + in nghiêng + 12pt như caption, trong
+        # khi danh mục phải căn trái, đứng, 13pt.
+        if _in_front_matter(i, start_body):  # danh sách ở các Danh mục
+            p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            p.paragraph_format.first_line_indent = Cm(0)
+            for r in p.runs:
+                _style_run(r, Pt(13), bold=bool(r.bold), italic=False)
+            front += 1
             continue
 
         if CAPTION_RE.match(text):          # caption: căn giữa, nghiêng, 12
@@ -223,13 +323,6 @@ def chuan_hoa(doc: Document) -> dict:
 
         if _has_code(p):                    # khối mã / sơ đồ ASCII
             skipped_code += 1
-            continue
-
-        if _in_front_matter(i, start_body):  # danh sách ở các Danh mục
-            p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-            p.paragraph_format.first_line_indent = Cm(0)
-            for r in p.runs:
-                _style_run(r, Pt(13), bold=bool(r.bold))
             continue
 
         pf = p.paragraph_format
@@ -247,6 +340,7 @@ def chuan_hoa(doc: Document) -> dict:
 
     report["than_bai"] = f"{body} doan -> TNR 13, can deu 2 ben, thut 1cm"
     report["caption"] = f"{captions} caption -> can giua, nghieng, 12pt"
+    report["dong_danh_muc"] = f"{front} dong -> can trai, dung, 13pt"
     report["khoi_ma_giu_nguyen"] = f"{skipped_code} doan (Consolas - so do ASCII)"
 
     # ---- 4. Bảng: thống nhất Times New Roman, cỡ 11 ----------------------
@@ -278,6 +372,9 @@ def chuan_hoa(doc: Document) -> dict:
         if code_runs and _has_code(p):
             p.paragraph_format.left_indent = Cm(0.5)
     report["khoi_ma"] = f"{code_runs} run Consolas -> 9pt (dong nhat)"
+
+    # ---- 4c. Số trang ở footer ------------------------------------------
+    report["so_trang"] = them_so_trang(doc)
 
     # ---- 5. Style Normal làm nền --------------------------------------
     normal = doc.styles["Normal"]

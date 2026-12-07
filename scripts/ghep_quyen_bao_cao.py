@@ -91,6 +91,22 @@ MAJOR_TITLES = (
 CAPTION_RE = re.compile(r"^(Hình|Bảng)\s+([A-Z0-9]+(?:\.\d+)*)\.\s*(.*)$", re.DOTALL)
 
 
+def _dau_than_bai(doc) -> int:
+    """
+    Chỉ số đoạn MỞ ĐẦU — mốc phân chia front matter và thân quyển.
+
+    Mọi thứ trước MỞ ĐẦU (trang bìa, mục lục, ba danh mục) do bước 4 sinh
+    ra. Các dòng trong DANH MỤC HÌNH ẢNH / BẢNG BIỂU có đúng dạng
+    "Hình 2.1. ..." nên nếu không chặn thì bước 2 sẽ đếm chúng là caption và
+    đánh số lại chính danh mục: chạy script lần thứ hai là 14 hình thành 28.
+    Lần chạy đầu không lộ lỗi vì lúc đó hai danh mục chưa tồn tại.
+    """
+    for i, p in enumerate(doc.paragraphs):
+        if p.text.strip() == "MỞ ĐẦU":
+            return i
+    return 0
+
+
 # ==========================================================================
 # Tiện ích chung
 # ==========================================================================
@@ -363,7 +379,10 @@ def _tinh_so_moi(doc: Document) -> list[tuple[int, str, str, str]]:
     chapter = 0
     counters = {"Hình": 0, "Bảng": 0}
     out: list[tuple[int, str, str, str]] = []
+    start = _dau_than_bai(doc)
     for i, p in enumerate(doc.paragraphs):
+        if i < start:
+            continue  # front matter: danh mục, không phải caption thật
         text = p.text.strip()
         if not text:
             continue
@@ -401,10 +420,11 @@ def buoc2a_sua_tham_chieu(doc: Document, mapping: list) -> str:
     )
     caption_positions = {pos for pos, _, _, _ in mapping}
     changed = 0
+    start = _dau_than_bai(doc)
 
     for i, p in enumerate(doc.paragraphs):
-        if i in caption_positions:
-            continue  # caption do bước 2b lo
+        if i < start or i in caption_positions:
+            continue  # front matter, hoặc caption do bước 2b lo
         text = p.text
         if not text or ("Hình" not in text and "Bảng" not in text):
             continue
@@ -451,8 +471,11 @@ def buoc2_danh_so_lai(doc: Document) -> str:
     changed = 0
     figures: list[str] = []
     tables: list[str] = []
+    start = _dau_than_bai(doc)
 
-    for p in doc.paragraphs:
+    for i, p in enumerate(doc.paragraphs):
+        if i < start:
+            continue  # front matter: danh mục, không phải caption thật
         text = p.text.strip()
         if not text:
             continue
@@ -523,8 +546,26 @@ def _set_outline(p, level: int) -> None:
     _set_outline_el(p._p, level)
 
 
+def _la_tieu_de_mo_dau(trong_mo_dau: bool, text: str) -> bool:
+    """
+    Nhận ra tiêu đề con của MỞ ĐẦU: "1. Lý do chọn đề tài", "2. Mục tiêu"...
+
+    Chúng đánh số MỘT cấp nên không khớp mẫu x.y / x.y.z của hai chương, vì
+    vậy trước đây bị bỏ sót: không được gán outline level, kéo theo bước
+    chuẩn hóa hình thức cũng bỏ qua và cả năm tiêu đề nằm lại dưới dạng văn
+    bản thường, không in đậm — sai yêu cầu "các mục tiêu đề in đậm".
+
+    Chỉ nhận trong phạm vi MỞ ĐẦU, và chỉ dòng ngắn không kết thúc bằng dấu
+    chấm, để không nhầm với đoạn văn mở đầu bằng số thứ tự.
+    """
+    if not trong_mo_dau or len(text) > 60 or text.endswith("."):
+        return False
+    return bool(re.match(r"^\d+\.\s+\S", text))
+
+
 def buoc3_outline(doc: Document) -> str:
     counts = {0: 0, 1: 0, 2: 0}
+    trong_mo_dau = False
     for p in doc.paragraphs:
         text = p.text.strip()
         if not text or CAPTION_RE.match(text):
@@ -536,6 +577,9 @@ def buoc3_outline(doc: Document) -> str:
             _clear_outline_el(p._p)
             continue
         if text in MAJOR_TITLES or re.match(r"^CHƯƠNG\s+\d+", text):
+            # MỞ ĐẦU đánh số tiêu đề con một cấp ("1. Lý do chọn đề tài"),
+            # khác hẳn hai chương (x.y.z) nên cần biết đang ở trong mục nào.
+            trong_mo_dau = text == "MỞ ĐẦU"
             level = 0
         else:
             m = re.match(r"^(\d+)\.(\d+)\.(\d+)\.\s+\S", text)
@@ -545,6 +589,8 @@ def buoc3_outline(doc: Document) -> str:
                 m = re.match(r"^(\d+)\.(\d+)\.\s+\S", text)
                 if m:
                     level = 1
+                elif _la_tieu_de_mo_dau(trong_mo_dau, text):
+                    level = 2
         if level is None:
             continue
         _set_outline(p, level)
@@ -710,24 +756,22 @@ def buoc4_danh_muc(doc: Document, figures: list[str], tables: list[str]) -> str:
     if muc_luc is None:
         return "khong thay tieu de MUC LUC"
 
-    # dọn phần đã chèn ở lần chạy trước (để chạy lại không nhân đôi)
+    # Dọn phần đã chèn ở lần chạy trước (để chạy lại không nhân đôi).
+    #
+    # Cả khoảng giữa tiêu đề MỤC LỤC và MỞ ĐẦU đều do chính bước này sinh
+    # ra: field mục lục, ba danh mục và các dòng liệt kê của chúng. Nên xoá
+    # sạch cả khoảng rồi dựng lại, thay vì nhận diện từng loại dòng — cách
+    # nhận diện cũ bỏ sót các dòng từ viết tắt ("AI<tab>Artificial
+    # Intelligence…"), nên chạy script lần thứ hai là danh mục từ viết tắt
+    # bị nhân đôi.
     removed = 0
     nxt = muc_luc._p.getnext()
-    while nxt is not None and nxt.tag == qn("w:p"):
-        t = _para_text(nxt).strip()
-        if t.startswith("MỞ ĐẦU"):
+    while nxt is not None:
+        if nxt.tag == qn("w:p") and _para_text(nxt).strip().startswith("MỞ ĐẦU"):
             break
-        is_generated = (
-            t in ("DANH MỤC HÌNH ẢNH", "DANH MỤC BẢNG BIỂU", "DANH MỤC TỪ VIẾT TẮT")
-            or CAPTION_RE.match(t)
-            or t.startswith("Mở file bằng Word")
-            or nxt.findall(".//" + qn("w:instrText"))
-            or (t == "" and removed > 0)
-        )
         following = nxt.getnext()
-        if is_generated:
-            nxt.getparent().remove(nxt)
-            removed += 1
+        nxt.getparent().remove(nxt)
+        removed += 1
         nxt = following
 
     cursor = muc_luc._p
@@ -797,6 +841,65 @@ def buoc4b_don_ghi_chu(doc: Document) -> str:
     return f"da bo {len(removed)} ghi chu bien tap noi bo"
 
 
+def _la_doan_chi_co_ngat_trang(el) -> bool:
+    """Đoạn rỗng chỉ chứa một ngắt trang thủ công, không một chữ nào."""
+    if el is None or el.tag != qn("w:p"):
+        return False
+    if _para_text(el).strip():
+        return False
+    return any(b.get(qn("w:type")) == "page" for b in el.iter(qn("w:br")))
+
+
+def buoc4c_don_dong_sot(doc: Document) -> str:
+    """
+    Bỏ tiêu đề phụ lục còn sót của bản ghép.
+
+    Bản của Hùng gộp phần việc Tuần 1–3 dưới một tiêu đề "PHỤ LỤC KỸ
+    THUẬT: KẾT QUẢ TRIỂN KHAI CỦA HÙNG...". Bước 1 chỉ chép khoảng mục 2.6
+    nên tiêu đề này không thuộc mục nào, nhưng một bản ghép trước đó đã để
+    nó lại: nó nằm một mình trên một trang riêng ngay trước CHƯƠNG 2. Xoá cả
+    ngắt trang đứng trước để không để lại trang trắng.
+    """
+    removed = 0
+    for p in list(doc.paragraphs):
+        if not p.text.strip().startswith("PHỤ LỤC KỸ THUẬT"):
+            continue
+        el = p._p
+        prev = el.getprevious()
+        el.getparent().remove(el)
+        removed += 1
+        if _la_doan_chi_co_ngat_trang(prev):
+            prev.getparent().remove(prev)
+    if not removed:
+        return "khong con dong sot"
+    return f"da xoa {removed} dong sot (ke ca ngat trang truoc no)"
+
+
+def buoc4d_bo_trang_trang(doc: Document) -> str:
+    """
+    Bỏ trang trắng do ngắt trang thủ công cộng dồn với ``pageBreakBefore``.
+
+    Trang bìa và phần cuối MỞ ĐẦU kết thúc bằng một đoạn rỗng chỉ chứa
+    ``<w:br w:type="page"/>``, trong khi mục ngay sau (MỤC LỤC, KẾT LUẬN)
+    lại tự sang trang bằng thuộc tính ``pageBreakBefore``. Hai cái cộng lại
+    sinh ra một trang trắng. Chỉ bỏ đúng trường hợp cộng dồn này — ngắt
+    trang thủ công đứng trước đoạn KHÔNG có ``pageBreakBefore`` (ví dụ ngắt
+    trang trước mục 2.4) là cố ý, giữ nguyên.
+    """
+    removed = 0
+    for p in list(doc.paragraphs):
+        ppr = p._p.find(qn("w:pPr"))
+        if ppr is None or ppr.find(qn("w:pageBreakBefore")) is None:
+            continue
+        prev = p._p.getprevious()
+        if _la_doan_chi_co_ngat_trang(prev):
+            prev.getparent().remove(prev)
+            removed += 1
+    if not removed:
+        return "khong co trang trang nao"
+    return f"da bo {removed} ngat trang gay trang trang"
+
+
 def buoc5_update_fields(doc: Document) -> str:
     settings = doc.settings.element
     for old in settings.findall(qn("w:updateFields")):
@@ -856,6 +959,12 @@ def main() -> None:
 
     print("\n[4b] Don ghi chu bien tap noi bo")
     print("    " + buoc4b_don_ghi_chu(doc))
+
+    print("\n[4c] Don dong sot cua ban ghep")
+    print("    " + buoc4c_don_dong_sot(doc))
+
+    print("\n[4d] Bo trang trang do ngat trang cong don")
+    print("    " + buoc4d_bo_trang_trang(doc))
 
     print("\n[5] Bat cap nhat field")
     print("    " + buoc5_update_fields(doc))
