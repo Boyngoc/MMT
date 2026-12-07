@@ -60,7 +60,7 @@ from docx.oxml import OxmlElement, parse_xml  # noqa: E402
 from docx.oxml.ns import nsdecls, qn  # noqa: E402
 from docx.shared import Cm, Pt  # noqa: E402
 
-from experiments.docx_utils import add_table  # noqa: E402
+from experiments.docx_utils import add_table, configure_document  # noqa: E402
 from scripts.noi_dung_bo_sung import (  # noqa: E402
     BANG_KET_QUA_23_CAPTION,
     BANG_KET_QUA_23_HEADER,
@@ -68,8 +68,10 @@ from scripts.noi_dung_bo_sung import (  # noqa: E402
     BANG_KET_QUA_23_WIDTHS,
     CAPTION_BANG,
     KET_QUA_23,
+    MUC_244_SO_CONG_THUC,
     SUA_GIONG_TIEN_DO,
     TIEU_MUC_RANH_GIOI,
+    dung_muc_244,
 )
 
 DOCS = MMT_ROOT / "docs"
@@ -593,6 +595,80 @@ def buoc1f_ket_qua_23(doc: Document) -> str:
               BANG_KET_QUA_23_ROWS, BANG_KET_QUA_23_WIDTHS),
     )
     return f"da chen tieu muc 2.3.6 ({len(KET_QUA_23) - 1} doan + 1 bang)"
+
+
+def buoc1f2_muc_244(doc: Document) -> str:
+    """
+    Chèn tiểu mục 2.4.4 (phản hồi tiềm ẩn + lớp DocumentRecommender).
+
+    Tiểu mục này đã có trong ``docs/BaoCao_Phan_Linh.docx`` mà chưa được
+    ghép sang quyển, nên mục 2.4 đang dừng ở 2.4.3 và không nói gì về cách
+    quy đổi hành vi thành trọng số — tức thiếu hẳn phần "cài đặt" của một
+    trong ba bài toán trọng tâm. Xem ghi chú ở ``noi_dung_bo_sung.py`` về
+    chỗ công thức của bản gốc lệch so với mã nguồn.
+    """
+    for p in doc.paragraphs:
+        if p.text.strip().startswith("2.4.4."):
+            return "da co tieu muc 2.4.4 (chen truoc do)"
+
+    anchor = None
+    for p in doc.paragraphs:
+        if p.text.strip().startswith("2.5. Giao diện demo"):
+            anchor = p
+            break
+    if anchor is None:
+        return "KHONG THAY moc 2.5 de chen truoc — bo qua"
+
+    tmp = configure_document()
+    dung_muc_244(tmp)
+    block = [
+        copy.deepcopy(el) for el in tmp.element.body.iterchildren()
+        if not el.tag.endswith("}sectPr")
+    ]
+
+    cursor = anchor._p.getprevious()
+    if cursor is None:
+        return "KHONG THAY cho chen truoc moc 2.5 — bo qua"
+    for el in block:
+        cursor.addnext(el)
+        cursor = el
+
+    n_p = sum(1 for el in block if el.tag == qn("w:p"))
+    return f"da chen tieu muc 2.4.4 ({n_p} doan + cong thuc {MUC_244_SO_CONG_THUC})"
+
+
+# ==========================================================================
+# BƯỚC 1g2 — bỏ dấu hai chấm cuối tiêu đề
+# ==========================================================================
+def buoc1g2_bo_dau_hai_cham(doc: Document) -> str:
+    """
+    Bỏ dấu hai chấm ở cuối các tiêu đề mục 2.4 và 2.5.
+
+    Sáu tiêu đề của hai mục này kết thúc bằng ":" ("2.4.1. Đặc tả bài toán
+    và nguồn dữ liệu tài liệu số:") trong khi 50 tiêu đề còn lại của quyển
+    thì không — lệch với yêu cầu "các tiêu đề cùng cấp dùng cùng một định
+    dạng", và dấu hai chấm còn bị Word lôi nguyên vào Mục lục. Việc này
+    thành ra bắt buộc từ lúc chèn 2.4.4: tiểu mục mới không có dấu hai chấm
+    nên nếu để nguyên thì ngay trong một mục có hai kiểu tiêu đề.
+
+    Chỉ đụng tới đoạn ĐÃ được nhận là tiêu đề ở bước 3 của lần chạy trước,
+    hoặc khớp mẫu x.y.z — không đụng vào đoạn văn thường kết thúc bằng ":".
+    """
+    mau = re.compile(r"^\d+\.\d+(\.\d+)?\.\s+\S")
+    sua = []
+    for p in doc.paragraphs:
+        text = p.text.strip()
+        if not text.endswith(":") or not mau.match(text):
+            continue
+        runs = [r for r in p.runs if r.text.rstrip()]
+        if not runs:
+            continue
+        cuoi = runs[-1]
+        cuoi.text = cuoi.text.rstrip().rstrip(":")
+        sua.append(text[:40])
+    if not sua:
+        return "khong con tieu de nao co dau hai cham"
+    return f"da bo dau hai cham o {len(sua)} tieu de"
 
 
 # ==========================================================================
@@ -1373,6 +1449,12 @@ def main() -> None:
 
     print("\n[1f] Chen tieu muc 2.3.6 (ket qua thuc nghiem hang moi)")
     print("    " + buoc1f_ket_qua_23(doc))
+
+    print("\n[1f2] Chen tieu muc 2.4.4 tu ban cua Linh")
+    print("    " + buoc1f2_muc_244(doc))
+
+    print("\n[1g2] Bo dau hai cham cuoi tieu de muc 2.4 / 2.5")
+    print("    " + buoc1g2_bo_dau_hai_cham(doc))
 
     print("\n[1g] Them caption cho hai bang con thieu")
     print("    " + buoc1g_caption_bang(doc))

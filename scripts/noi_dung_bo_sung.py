@@ -264,3 +264,116 @@ KET_QUA_23: list[tuple[str, str]] = [
      "cho một mặt hàng mới chỉ mất 0,696 ms (mục 2.6.6) — đủ nhanh để phục vụ "
      "trực tiếp qua endpoint /recommend/newitem, không cần hàng đợi xử lý nền."),
 ]
+
+
+# ==========================================================================
+# 5) Tieu muc 2.4.4 — xu ly phan hoi tiem an va lop DocumentRecommender
+# ==========================================================================
+# Tieu muc nay DA CO trong docs/BaoCao_Phan_Linh.docx (tieu de + 1 doan) ma
+# chua duoc ghep sang quyen — giong truong hop muc 2.3 cua Hung. Giu nguyen
+# y va cach dat van de cua Linh, nhung:
+#
+# * Cong thuc trong ban cua Linh ghi "Score(u, c) = sum(w_d * sim(c, d))",
+#   THIEU MAU SO. Doc src/knn_core.py (KNNIndex.recommend) thi thay dong
+#   "score = (S * w[:, None]).sum(axis=0) / max(w.sum(), EPS)" — tuc la
+#   trung binh CO TRONG SO, khong phai tong co trong so. Chep y nguyen la
+#   mang mot cong thuc sai vao quyen, nen dung lai cho dung code.
+# * Ban cua Linh viet cong thuc bang chu ASCII, trong khi ca quyen dung OMML
+#   co so hieu. Dung lai thanh OMML so (2.5).
+# * Bo sung nguong min_sim va co che _fallback_popular — hai chi tiet co
+#   trong code ma ca quyen chua noi o dau.
+#
+# So hieu cong thuc (2.5) dat tay: script khong co buoc danh so lai cong
+# thuc (chi danh so lai caption hinh/bang). Chuong 2 dang dung tới (2.4) o
+# muc 2.3 nen (2.5) la so ke tiep. Them cong thuc moi vao giua chuong thi
+# phai doi tay cac so sau no.
+MUC_244_SO_CONG_THUC = "(2.5)"
+
+MUC_244_TIEU_DE = (
+    "2.4.4. Xử lý phản hồi tiềm ẩn và thiết kế lớp DocumentRecommender"
+)
+
+MUC_244_TRUOC_CONG_THUC = [
+    "Lớp DocumentRecommender tại src/rec_document.py không tự cài lại KNN mà "
+    "bọc quanh nhân KNNIndex dùng chung: lớp này lo phần biểu diễn tài liệu "
+    "(TF-IDF rồi TruncatedSVD như hai tiểu mục trên) và phần quy đổi hành vi "
+    "người dùng thành trọng số quan tâm, còn việc tính độ tương đồng, tìm "
+    "láng giềng và xếp hạng thì gọi xuống nhân. Mỗi hành vi được quy thành "
+    "một trọng số khai báo ở IMPLICIT_WEIGHTS: xem trực tuyến 0,5 — tải về "
+    "1,0 — đánh dấu yêu thích 2,5 — trích dẫn 3,0. Thang này phản ánh mức "
+    "gắn kết tăng dần: xem qua một tài liệu là tín hiệu yếu nhất, còn trích "
+    "dẫn nó trong bài của mình là tín hiệu mạnh nhất.",
+
+    "Điểm phù hợp của một tài liệu ứng viên c với người dùng u là trung bình "
+    "có trọng số của độ tương đồng giữa c và từng tài liệu d trong lịch sử "
+    "tương tác H(u):",
+]
+
+MUC_244_SAU_CONG_THUC = [
+    "Mẫu số là chi tiết dễ bỏ qua nhưng cần thiết. Nếu chỉ lấy tổng ở tử số "
+    "thì người dùng có lịch sử dài tự nhiên được điểm cao hơn, và điểm của "
+    "hai người dùng khác nhau không còn so sánh được với nhau; chia cho tổng "
+    "trọng số đưa điểm về lại đúng thang [0, 1] của độ tương đồng Cosine. "
+    "Ngoài ra nhân KNN chỉ cộng dồn những láng giềng đạt ngưỡng tương đồng "
+    "min_sim (module này đặt 0,05): tài liệu gần như không liên quan bị loại "
+    "hẳn thay vì góp một lượng nhiễu nhỏ vào điểm của mọi ứng viên.",
+
+    "Cùng lúc tính điểm, module xác định tài liệu d* trong lịch sử có đóng "
+    "góp lớn nhất để sinh lời giải thích lấy đúng con số mà mô hình đã dùng, "
+    "dạng: “Vì bạn đã quan tâm đến ‘Giáo trình Mạng máy tính’ (độ tương đồng "
+    "nội dung: 68,4%)”. Trường hợp lịch sử của người dùng không có tài liệu "
+    "nào nằm trong danh mục đã học, module trả về danh sách phổ biến nhất qua "
+    "_fallback_popular thay vì trả danh sách rỗng — giữ đúng yêu cầu hệ thống "
+    "không bao giờ trả về kết quả trống.",
+]
+
+
+def dung_muc_244(doc) -> None:
+    """
+    Dựng tiểu mục 2.4.4 vào một tài liệu (thường là tài liệu tạm).
+
+    Các hàm ``add_*`` dùng chung chỉ biết thêm vào CUỐI một Document, nên
+    bước ghép dựng mục này ở tài liệu tạm rồi mới dời phần tử XML vào đúng
+    chỗ trong quyển.
+    """
+    from experiments.docx_utils import (
+        add_body,
+        add_heading_h3,
+        add_omml_equation,
+        m_frac,
+        m_omath,
+        m_paren,
+        m_sub,
+        m_sum,
+        mr,
+    )
+
+    add_heading_h3(doc, MUC_244_TIEU_DE)
+    for doan in MUC_244_TRUOC_CONG_THUC:
+        add_body(doc, doan)
+
+    # Score(u, c) = [ sum_{d in H(u)} w_d · sim(c, d) ] / [ sum_{d in H(u)} w_d ]
+    eq = m_omath(
+        mr("Score"),
+        m_paren(mr("u, c")),
+        mr(" = "),
+        m_frac(
+            m_sum(
+                [mr("d ∈ H"), m_paren(mr("u"))],
+                [
+                    m_sub(mr("w"), mr("d")),
+                    mr(" · "),
+                    mr("sim"),
+                    m_paren(mr("c, d")),
+                ],
+            ),
+            m_sum(
+                [mr("d ∈ H"), m_paren(mr("u"))],
+                [m_sub(mr("w"), mr("d"))],
+            ),
+        ),
+    )
+    add_omml_equation(doc, eq, MUC_244_SO_CONG_THUC)
+
+    for doan in MUC_244_SAU_CONG_THUC:
+        add_body(doc, doan)
