@@ -25,8 +25,15 @@ Những chỗ CỐ Ý không đụng tới
   vỡ hết. Đây là ngoại lệ duy nhất với quy định font, và là ngoại lệ thông
   thường trong báo cáo kỹ thuật.
 * Công thức toán (Cambria Math): Word bắt buộc dùng font này cho OMML.
-* Chữ trong bảng: để cỡ nhỏ hơn thân bài cho vừa khổ giấy — thông lệ chung.
-* Caption hình/bảng: căn giữa, in nghiêng, cỡ 12.
+* Chữ trong bảng: 11 pt, nhỏ hơn thân bài, cho vừa khổ giấy — thông lệ chung.
+  Nhóm đã cân nhắc và CHỐT giữ 11 pt (07/12/2026), không nâng lên 13 pt:
+  Bảng 2.10, 2.11 và 2.12 có 8–9 cột, cột hẹp nhất chỉ 1,5 cm trong khung chữ
+  16,5 cm; ở 13 pt riêng tiêu đề cột "NDCG@10" đã cần khoảng 1,65 cm nên bảng
+  vỡ trang. Muốn đúng 13 pt thì phải xoay ngang trang (cần section riêng, phá
+  mạch số trang và phá luôn yêu cầu "mỗi mục ở đầu một trang" hiện đang đạt)
+  hoặc tách mỗi bảng thành hai. Cả hai cách đều đắt hơn phần điểm đổi được.
+* Caption hình/bảng: căn giữa, in nghiêng, cỡ 12 — tách khỏi thân bài 13 pt
+  cho dễ phân biệt, cũng là thông lệ chung của báo cáo khoa học.
 * Danh sách ở các Danh mục đầu quyển: căn trái, không thụt dòng.
 
 Chạy (sau scripts/ghep_quyen_bao_cao.py):
