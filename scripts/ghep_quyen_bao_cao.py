@@ -68,8 +68,10 @@ from scripts.noi_dung_bo_sung import (  # noqa: E402
     BANG_KET_QUA_23_WIDTHS,
     CAPTION_BANG,
     KET_QUA_23,
+    MUC_244_DAU_NHAN,
     MUC_244_SO_CONG_THUC,
     SUA_GIONG_TIEN_DO,
+    SUA_SO_LIEU_SAI,
     TIEU_MUC_RANH_GIOI,
     dung_muc_244,
 )
@@ -607,10 +609,6 @@ def buoc1f2_muc_244(doc: Document) -> str:
     trong ba bài toán trọng tâm. Xem ghi chú ở ``noi_dung_bo_sung.py`` về
     chỗ công thức của bản gốc lệch so với mã nguồn.
     """
-    for p in doc.paragraphs:
-        if p.text.strip().startswith("2.4.4."):
-            return "da co tieu muc 2.4.4 (chen truoc do)"
-
     anchor = None
     for p in doc.paragraphs:
         if p.text.strip().startswith("2.5. Giao diện demo"):
@@ -618,6 +616,24 @@ def buoc1f2_muc_244(doc: Document) -> str:
             break
     if anchor is None:
         return "KHONG THAY moc 2.5 de chen truoc — bo qua"
+
+    # Đã có 2.4.4 rồi thì còn phải xem là bản MỚI hay bản cũ. Chỉ kiểm tra
+    # "đã có 2.4.4" là không đủ: sửa văn bản trong noi_dung_bo_sung.py xong
+    # chạy lại script sẽ không có tác dụng gì, bản cũ nằm trong .docx ở lại
+    # mãi. Bản cũ thì xoá cả khoảng 2.4.4 rồi dựng lại.
+    bo = 0
+    cu = next((p for p in doc.paragraphs
+               if p.text.strip().startswith("2.4.4.")), None)
+    if cu is not None:
+        moi_nhat = any(MUC_244_DAU_NHAN in p.text for p in doc.paragraphs)
+        if moi_nhat:
+            return "da co tieu muc 2.4.4 ban moi nhat (chen truoc do)"
+        el = cu._p
+        while el is not None and el is not anchor._p:
+            ke = el.getnext()
+            el.getparent().remove(el)
+            bo += 1
+            el = ke
 
     tmp = configure_document()
     dung_muc_244(tmp)
@@ -634,7 +650,10 @@ def buoc1f2_muc_244(doc: Document) -> str:
         cursor = el
 
     n_p = sum(1 for el in block if el.tag == qn("w:p"))
-    return f"da chen tieu muc 2.4.4 ({n_p} doan + cong thuc {MUC_244_SO_CONG_THUC})"
+    msg = f"da chen tieu muc 2.4.4 ({n_p} doan + cong thuc {MUC_244_SO_CONG_THUC})"
+    if bo:
+        msg = f"thay ban cu ({bo} phan tu) · " + msg
+    return msg
 
 
 # ==========================================================================
@@ -759,12 +778,30 @@ def buoc1h_bo_giong_tien_do(doc: Document) -> str:
     lẫn cụm mới, tức văn bản nguồn đã đổi và cần soát lại bằng tay). Không
     phân biệt thì mọi lần chạy lại đều in ra một danh sách dài trông như lỗi.
     """
+    return _ap_dung_thay_the(doc, SUA_GIONG_TIEN_DO)
+
+
+def buoc1h2_sua_so_lieu_sai(doc: Document) -> str:
+    """
+    Sửa các câu nói SAI SỰ THẬT về hệ thống, phát hiện khi đối chiếu mã nguồn.
+
+    Hiện có một chỗ: mục 2.4.1 mô tả thang trọng số phản hồi ngầm theo hằng
+    IMPLICIT_WEIGHTS của src/rec_document.py, nhưng hằng đó chỉ là thang mặc
+    định dự phòng mà đường chạy thật không bao giờ tới. Thang thật nằm ở cột
+    weight của dữ liệu (view 1 · bookmark 2 · download 3) và đó cũng là thang
+    mục 2.6.1 nói tới. Chi tiết trong ghi chú ở noi_dung_bo_sung.py.
+    """
+    return _ap_dung_thay_the(doc, SUA_SO_LIEU_SAI)
+
+
+def _ap_dung_thay_the(doc: Document, danh_sach: list) -> str:
+    """Áp dụng một danh sách (cụm cũ, cụm mới) lên cả đoạn văn và ô bảng."""
     toan_van = "\n".join(
         [p.text for p in doc.paragraphs]
         + [c.text for t in doc.tables for row in t.rows for c in row.cells]
     )
     doi, da_sua, con_sot = 0, 0, []
-    for cu, moi in SUA_GIONG_TIEN_DO:
+    for cu, moi in danh_sach:
         xong = False
         for p in doc.paragraphs:
             if cu in p.text and _thay_trong_doan(p, cu, moi):
@@ -794,7 +831,7 @@ def buoc1h_bo_giong_tien_do(doc: Document) -> str:
         else:
             con_sot.append(cu[:34])
 
-    tong = len(SUA_GIONG_TIEN_DO)
+    tong = len(danh_sach)
     msg = f"viet lai {doi} cum, {da_sua} cum da sua truoc do (tong {tong})"
     if con_sot:
         msg += f" · CAN SOAT TAY {len(con_sot)} cum: {'; '.join(con_sot)}"
@@ -1461,6 +1498,9 @@ def main() -> None:
 
     print("\n[1h] Bo van phong bao cao tien do")
     print("    " + buoc1h_bo_giong_tien_do(doc))
+
+    print("\n[1h2] Sua so lieu sai so voi ma nguon")
+    print("    " + buoc1h2_sua_so_lieu_sai(doc))
 
     print("\n[2a] Sua cau dan toi hinh/bang theo so moi")
     print("    " + buoc2a_sua_tham_chieu(doc, _tinh_so_moi(doc)))

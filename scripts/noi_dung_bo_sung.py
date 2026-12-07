@@ -202,6 +202,48 @@ SUA_GIONG_TIEN_DO: list[tuple[str, str]] = [
 
 
 # ==========================================================================
+# 3b) Sua so lieu SAI so voi ma nguon / du lieu that
+# ==========================================================================
+# Khac SUA_GIONG_TIEN_DO (sua van phong): day la cac cau noi SAI SU THAT ve
+# he thong, phat hien khi doi chieu voi ma nguon.
+#
+# Cau o muc 2.4.1 mo ta hang IMPLICIT_WEIGHTS trong src/rec_document.py
+# (download 1,0 · view 0,5 · bookmark 2,5), nhung hang do la THANG MAC DINH
+# DU PHONG, chi duoc dung khi loi goi dua ten hanh vi ma khong kem trong so:
+#
+#     w = item.get("weight", IMPLICIT_WEIGHTS.get(action, 1.0))
+#
+# Duong chay that khong bao gio toi do. api/main.py dong 451 truyen vao mot
+# dict {doc_id: weight} nen ham recommend() di nhanh isinstance(..., dict) va
+# dung nguyen trong so cua du lieu. Ma trong so cua du lieu la thang khac,
+# sinh o experiments/prepare_data.py dong 355:
+#
+#     action_weights = {"view": 1.0, "bookmark": 2.0, "download": 3.0}
+#
+# Dem truc tiep tren data/raw/documents/document_interactions_clean.csv:
+# view 2.702 luot (weight 1,0) · bookmark 1.738 (2,0) · download 3.016 (3,0),
+# tong 7.456 — khop Bang 2.4. Thuc nghiem cung dung thang nay, co nen log:
+# experiments/run_experiments.py dong 644 cong np.log1p(row.weight).
+#
+# Nen muc 2.6.1 ("log(1 + weight) voi weight thuoc {1, 2, 3}") la DUNG, con
+# muc 2.4.1 la SAI — va sai theo huong dao nguoc thu tu: no noi bookmark
+# (2,5) manh hon download (1,0), trong khi du lieu that thi download (3) manh
+# hon bookmark (2). Giu nguyen la hai muc cua quyen noi nguoc nhau.
+SUA_SO_LIEU_SAI: list[tuple[str, str]] = [
+    ("Hành vi tải file (download) được gán trọng số 1.0, xem trực tuyến "
+     "(view) trọng số 0.5, và đánh dấu yêu thích (bookmark) trọng số 2.5 "
+     "nhằm phản ánh mức độ gắn kết học thuật cao nhất.",
+     "Mỗi hành vi được gán một trọng số tin cậy tăng dần theo mức gắn kết: "
+     "xem trực tuyến (view) trọng số 1, đánh dấu để đọc lại (bookmark) trọng "
+     "số 2, và tải tệp về máy (download) trọng số 3 — tải về là hành vi tốn "
+     "công nhất nên được coi là tín hiệu quan tâm mạnh nhất. Trọng số này "
+     "được ghi sẵn ở cột weight của tập dữ liệu, và là thang duy nhất mà cả "
+     "server lẫn phần thực nghiệm sử dụng (mục 2.6.1); số lượt của từng hành "
+     "vi xem ở bảng thống kê ba bộ dữ liệu tại mục 2.1.4."),
+]
+
+
+# ==========================================================================
 # 4) Tieu muc 2.3.6 — ket qua thuc nghiem cua module goi y hang moi
 # ==========================================================================
 # Bang ket qua: tieu de cot, cac dong, va do rong cot (cm).
@@ -293,16 +335,24 @@ MUC_244_TIEU_DE = (
     "2.4.4. Xử lý phản hồi tiềm ẩn và thiết kế lớp DocumentRecommender"
 )
 
+# Dau nhan ban noi dung cua tieu muc 2.4.4. Buoc ghep so chuoi nay de biet
+# quyen dang giu ban MOI NHAT hay mot ban cu: chi kiem tra "da co 2.4.4" thi
+# sua van ban o day xong chay lai script se khong co tac dung gi, ban cu nam
+# trong .docx o lai mai. Doi van ban cua 2.4.4 thi doi luon chuoi nay.
+MUC_244_DAU_NHAN = "ánh xạ {mã tài liệu: trọng số}"
+
 MUC_244_TRUOC_CONG_THUC = [
     "Lớp DocumentRecommender tại src/rec_document.py không tự cài lại KNN mà "
     "bọc quanh nhân KNNIndex dùng chung: lớp này lo phần biểu diễn tài liệu "
     "(TF-IDF rồi TruncatedSVD như hai tiểu mục trên) và phần quy đổi hành vi "
     "người dùng thành trọng số quan tâm, còn việc tính độ tương đồng, tìm "
-    "láng giềng và xếp hạng thì gọi xuống nhân. Mỗi hành vi được quy thành "
-    "một trọng số khai báo ở IMPLICIT_WEIGHTS: xem trực tuyến 0,5 — tải về "
-    "1,0 — đánh dấu yêu thích 2,5 — trích dẫn 3,0. Thang này phản ánh mức "
-    "gắn kết tăng dần: xem qua một tài liệu là tín hiệu yếu nhất, còn trích "
-    "dẫn nó trong bài của mình là tín hiệu mạnh nhất.",
+    "láng giềng và xếp hạng thì gọi xuống nhân. Trọng số quan tâm của mỗi "
+    "tài liệu trong lịch sử lấy trực tiếp từ cột weight của bảng tương tác — "
+    "xem 1, đánh dấu 2, tải về 3 như mục 2.4.1 — theo đúng đường chạy thật "
+    "của hệ thống: server đọc lịch sử từ cơ sở dữ liệu rồi truyền vào dưới "
+    "dạng ánh xạ {mã tài liệu: trọng số}. Hằng IMPLICIT_WEIGHTS khai báo "
+    "trong cùng tệp chỉ là thang mặc định dự phòng, dùng khi lời gọi đưa tên "
+    "hành vi mà không kèm trọng số.",
 
     "Điểm phù hợp của một tài liệu ứng viên c với người dùng u là trung bình "
     "có trọng số của độ tương đồng giữa c và từng tài liệu d trong lịch sử "
