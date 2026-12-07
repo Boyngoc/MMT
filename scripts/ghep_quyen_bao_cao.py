@@ -9,6 +9,14 @@ Script chạy 5 bước trên ``docs/BaoCao_TongHop.docx``:
    sang đúng chỗ đang để ``[CHƯA VIẾT]``. Phần khó là hình: sao chép XML
    thuần sẽ làm hỏng ảnh, vì ``r:embed`` trỏ tới quan hệ (relationship) của
    file nguồn — phải mang theo cả phần ảnh và ánh xạ lại id.
+1d–1h. Năm bước sửa NỘI DUNG (văn bản của chính báo cáo, khác với phần hình
+   thức do ``scripts/chuan_hoa_hinh_thuc.py`` lo): chép mục 2.3 đầy đủ từ bản
+   của Hùng để thay bản 4 đoạn đang có, chèn tiểu mục 2.1.5 giải trình ranh
+   giới giữa phần tự cài đặt và phần dùng thư viện, chèn tiểu mục 2.3.6 về kết
+   quả thực nghiệm hàng mới, thêm caption cho hai bảng ở mục 2.1, và viết lại
+   các đoạn còn giọng báo cáo tiến độ nhóm. Văn bản của năm bước này nằm ở
+   ``scripts/noi_dung_bo_sung.py``. Cả năm phải chạy TRƯỚC bước 2 và bước 4 để
+   caption mới được đánh số và vào được danh mục.
 2. Đánh số lại toàn bộ caption hình và bảng theo thứ tự xuất hiện, tách theo
    chương. Trước khi ghép, quyển đang có ba hệ đánh số lẫn nhau (Bảng 1.1,
    Bảng B.1, Bảng 2.3) và phần của Hùng còn trùng số với phần của Hoàng.
@@ -50,6 +58,18 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH  # noqa: E402
 from docx.oxml import OxmlElement  # noqa: E402
 from docx.oxml.ns import qn  # noqa: E402
 from docx.shared import Cm, Pt  # noqa: E402
+
+from experiments.docx_utils import add_table  # noqa: E402
+from scripts.noi_dung_bo_sung import (  # noqa: E402
+    BANG_KET_QUA_23_CAPTION,
+    BANG_KET_QUA_23_HEADER,
+    BANG_KET_QUA_23_ROWS,
+    BANG_KET_QUA_23_WIDTHS,
+    CAPTION_BANG,
+    KET_QUA_23,
+    SUA_GIONG_TIEN_DO,
+    TIEU_MUC_RANH_GIOI,
+)
 
 DOCS = MMT_ROOT / "docs"
 GROUP = DOCS / "BaoCao_TongHop.docx"
@@ -363,6 +383,330 @@ def buoc1c_thay_so_do(doc: Document) -> str:
                 done.append("ERD (bo sung cho muc 2.1.3)")
 
     return "; ".join(done) if done else "khong co gi de thay"
+
+
+# ==========================================================================
+# BƯỚC 1d — chép mục 2.3 đầy đủ từ bản của Hùng
+# ==========================================================================
+# Quyển đang mang một bản mục 2.3 cũ chỉ gồm 4 đoạn, không một tiểu mục nào,
+# trong khi 2.3 là một trong ba bài toán trọng tâm của đề tài (mục 2.2 có 6
+# tiểu mục). Bản ĐẦY ĐỦ nằm trong docs/BaoCao_Hung_HoanChinh.docx với 5 tiểu
+# mục 2.3.1–2.3.5 kèm 3 công thức OMML, chỉ là chưa được ghép sang. Bản cũ
+# còn dẫn số liệu lệch với mục 2.6 (30 sản phẩm / 459 tương tác, trong khi
+# thực nghiệm hiện tại là 39 sản phẩm / 711 tương tác), nên thay hẳn chứ
+# không vá.
+
+# Ba công thức trong mục 2.3 của bản Hùng đánh số (2.1)–(2.3), nhưng trong
+# quyển ghép thì (2.1) đã thuộc mục 2.2.3. Dịch cả ba lên một bậc. Thay theo
+# thứ tự GIẢM DẦN để hai lần thay không đụng nhau: nếu thay (2.1)→(2.2)
+# trước thì bước sau lại biến chính nó thành (2.3).
+_SO_CONG_THUC_23 = [("(2.3)", "(2.4)"), ("(2.2)", "(2.3)"), ("(2.1)", "(2.2)")]
+
+
+def _doi_so_cong_thuc(el) -> int:
+    """Dịch số hiệu công thức trong một phần tử XML đã nhân bản."""
+    n = 0
+    for node in el.iter(qn("w:t")):
+        if not node.text:
+            continue
+        moi = node.text
+        for cu, thay in _SO_CONG_THUC_23:
+            moi = moi.replace(cu, thay)
+        if moi != node.text:
+            node.text = moi
+            n += 1
+    return n
+
+
+def buoc1d_chep_muc_23(doc: Document) -> str:
+    kids = list(doc.element.body.iterchildren())
+
+    # Đã chép rồi thì bỏ qua — nhận biết bằng tiểu mục 2.3.1 của bản đầy đủ.
+    for ch in kids:
+        if ch.tag == qn("w:p") and _para_text(ch).strip().startswith("2.3.1."):
+            return "muc 2.3 da day du (da chep truoc do)"
+
+    head = ke_tiep = None
+    for i, ch in enumerate(kids):
+        if ch.tag != qn("w:p"):
+            continue
+        t = _para_text(ch).strip()
+        if head is None and t.startswith("2.3. Module gợi ý hàng mới"):
+            head = i
+        elif head is not None and t.startswith("2.4."):
+            ke_tiep = i
+            break
+    if head is None or ke_tiep is None:
+        return "KHONG THAY muc 2.3 trong quyen — bo qua"
+
+    src = Document(str(HUNG))
+    src_kids = list(src.element.body.iterchildren())
+    s = e = None
+    for i, ch in enumerate(src_kids):
+        if ch.tag != qn("w:p"):
+            continue
+        t = _para_text(ch).strip()
+        if s is None and t.startswith("2.3.1."):
+            s = i
+        elif s is not None and t.startswith("2.6."):
+            e = i
+            break
+    if s is None or e is None:
+        raise RuntimeError("Khong tim thay khoang muc 2.3 trong ban cua Hung")
+
+    # bỏ thân mục 2.3 cũ (giữ nguyên dòng tiêu đề 2.3 của quyển)
+    bo = 0
+    for ch in kids[head + 1:ke_tiep]:
+        ch.getparent().remove(ch)
+        bo += 1
+
+    block = src_kids[s:e]
+    counter = [0]
+    cursor = kids[head]
+    n_ct = 0
+    for el in block:
+        clone = _clone_element(el, src.part, doc.part, counter)
+        n_ct += _doi_so_cong_thuc(clone)
+        cursor.addnext(clone)
+        cursor = clone
+
+    n_p = sum(1 for el in block if el.tag == qn("w:p"))
+    n_t = sum(1 for el in block if el.tag == qn("w:tbl"))
+    return (f"bo {bo} phan tu cua ban cu, chep {len(block)} phan tu "
+            f"({n_p} doan, {n_t} bang/cong thuc), doi so {n_ct} cong thuc")
+
+
+# ==========================================================================
+# BƯỚC 1e — chèn các tiểu mục nội dung viết thêm
+# ==========================================================================
+def _chen_doan(after_el, kind: str, text: str):
+    """Chèn một đoạn ngay sau ``after_el``. Trả về phần tử vừa chèn."""
+    p = _new_para(after_el, WD_ALIGN_PARAGRAPH.LEFT)
+    if kind == "h3":
+        _add_text(p, text, size=Pt(13), bold=True)
+    else:
+        _add_text(p, text, size=Pt(13))
+    return p
+
+
+def _chen_khoi(doc: Document, after_el, khoi, bang=None):
+    """
+    Chèn một khối ``[(kind, text), ...]`` ngay sau ``after_el``.
+
+    Phần tử ("TABLE", "") trong khối là chỗ đặt bảng: ``bang`` khi đó là
+    ``(caption, headers, rows, widths)``. Bảng được dựng ở CUỐI tài liệu
+    bằng ``add_table`` dùng chung của nhóm — để viền, nền và cỡ chữ giống
+    mọi bảng khác — rồi mới dời cả caption, bảng và dòng đệm lên đúng chỗ.
+    """
+    cursor = after_el
+    for kind, text in khoi:
+        if kind != "TABLE":
+            cursor = _chen_doan(cursor, kind, text)
+            continue
+        if bang is None:
+            continue
+        truoc = list(doc.element.body.iterchildren())
+        add_table(doc, bang[0], bang[1], bang[2], bang[3])
+        moi = [el for el in doc.element.body.iterchildren() if el not in truoc]
+        for el in moi:                       # caption · bảng · dòng đệm
+            el.getparent().remove(el)
+            cursor.addnext(el)
+            cursor = el
+    return cursor
+
+
+def buoc1e_tieu_muc_ranh_gioi(doc: Document) -> str:
+    """
+    Chèn tiểu mục 2.1.5 giải trình ranh giới tự cài đặt / dùng thư viện.
+
+    Giảng viên yêu cầu "không sử dụng hàm có sẵn cho cả thuật toán của
+    mình". Nhân KNN của đồ án đúng yêu cầu đó, nhưng src/rec_document.py có
+    dùng TfidfVectorizer và TruncatedSVD của scikit-learn, mà mục 2.4 lại
+    trình bày hai thứ này như các bước phương pháp không kèm một câu giải
+    trình nào. Thiếu mục này thì người đọc phải tự suy ra ranh giới — chỗ dễ
+    mất điểm nhất của cả quyển.
+    """
+    moc = "2.1.5. Ranh giới"
+    anchor = None
+    for p in doc.paragraphs:
+        if p.text.strip().startswith(moc):
+            return "da co tieu muc 2.1.5 (chen truoc do)"
+    for p in doc.paragraphs:
+        if p.text.strip().startswith("2.2. Module gợi ý xem phim"):
+            anchor = p
+            break
+    if anchor is None:
+        return "KHONG THAY moc 2.2 de chen truoc — bo qua"
+
+    # chèn vào TRƯỚC tiêu đề 2.2, tức cuối mục 2.1
+    cho = anchor._p.getprevious()
+    if cho is None:
+        return "KHONG THAY cho chen truoc moc 2.2 — bo qua"
+    _chen_khoi(doc, cho, TIEU_MUC_RANH_GIOI)
+    n = len(TIEU_MUC_RANH_GIOI)
+    return f"da chen tieu muc 2.1.5 ({n} doan, cuoi muc 2.1)"
+
+
+def buoc1f_ket_qua_23(doc: Document) -> str:
+    """
+    Chèn tiểu mục 2.3.6 — kết quả thực nghiệm của module gợi ý hàng mới.
+
+    Bản mục 2.3 của Hùng dừng ở kết quả chạy CLI, chưa có số đo nào đối
+    chiếu với mốc tham chiếu. Số liệu lấy từ
+    experiments/results/experiment_results.json (nhánh newitem_and_docs) —
+    cùng nguồn với mục 2.6 nên hai mục khớp nhau.
+    """
+    for p in doc.paragraphs:
+        if p.text.strip().startswith("2.3.6."):
+            return "da co tieu muc 2.3.6 (chen truoc do)"
+
+    anchor = None
+    for p in doc.paragraphs:
+        if p.text.strip().startswith("2.4."):
+            anchor = p
+            break
+    if anchor is None:
+        return "KHONG THAY moc 2.4 de chen truoc — bo qua"
+
+    cho = anchor._p.getprevious()
+    if cho is None:
+        return "KHONG THAY cho chen truoc moc 2.4 — bo qua"
+    _chen_khoi(
+        doc, cho, KET_QUA_23,
+        bang=(BANG_KET_QUA_23_CAPTION, BANG_KET_QUA_23_HEADER,
+              BANG_KET_QUA_23_ROWS, BANG_KET_QUA_23_WIDTHS),
+    )
+    return f"da chen tieu muc 2.3.6 ({len(KET_QUA_23) - 1} doan + 1 bang)"
+
+
+# ==========================================================================
+# BƯỚC 1g — caption cho hai bảng còn thiếu
+# ==========================================================================
+def buoc1g_caption_bang(doc: Document) -> str:
+    """
+    Thêm caption cho bảng Use-case và bảng Endpoint ở mục 2.1.
+
+    Hai bảng này không có caption nên không vào được DANH MỤC BẢNG BIỂU, mà
+    danh mục thiếu bảng là lỗi hình thức. Số hiệu để tạm "2.0" — bước 2 đánh
+    số lại toàn bộ caption theo thứ tự xuất hiện.
+    """
+    them = []
+    for o_dau, caption in CAPTION_BANG:
+        target = None
+        for tbl in doc.tables:
+            if tbl.rows and tbl.rows[0].cells[0].text.strip() == o_dau:
+                target = tbl
+                break
+        if target is None:
+            continue
+
+        truoc = target._tbl.getprevious()
+        if (truoc is not None and truoc.tag == qn("w:p")
+                and CAPTION_RE.match(_para_text(truoc).strip())):
+            continue  # đã có caption ngay trên bảng
+
+        p_cap = doc.add_paragraph()
+        p_cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_cap.paragraph_format.first_line_indent = Cm(0)
+        p_cap.paragraph_format.space_before = Pt(6)
+        p_cap.paragraph_format.space_after = Pt(4)
+        p_cap.paragraph_format.keep_with_next = True
+        _set_font(p_cap.add_run(caption), size=Pt(12), italic=True)
+
+        target._tbl.addprevious(p_cap._p)
+        them.append(o_dau)
+
+    if not them:
+        return "hai bang da co caption (them truoc do)"
+    return f"da them caption cho {len(them)} bang: {', '.join(them)}"
+
+
+# ==========================================================================
+# BƯỚC 1h — bỏ văn phong báo cáo tiến độ
+# ==========================================================================
+def _thay_trong_doan(p, cu: str, moi: str) -> bool:
+    """
+    Thay một cụm chữ trong đoạn, cố giữ nguyên định dạng từng run.
+
+    Ưu tiên thay ở mức run (không mất run in đậm/in nghiêng nào). Chỉ khi
+    cụm chữ nằm vắt qua nhiều run mới phải gộp cả đoạn về một run — lúc đó
+    giữ định dạng của run đầu.
+    """
+    for r in p.runs:
+        if cu in r.text:
+            r.text = r.text.replace(cu, moi)
+            return True
+    if cu not in p.text:
+        return False
+
+    runs = list(p.runs)
+    if not runs:
+        return False
+    keep = runs[0]
+    bold, italic = bool(keep.bold), bool(keep.italic)
+    size = keep.font.size or Pt(13)
+    text = p.text.replace(cu, moi)
+    for r in runs:
+        r._r.getparent().remove(r._r)
+    _set_font(p.add_run(text), size=size, bold=bold, italic=italic)
+    return True
+
+
+def buoc1h_bo_giong_tien_do(doc: Document) -> str:
+    """
+    Viết lại các đoạn còn giọng báo cáo tiến độ nhóm.
+
+    Quyển nộp cho giảng viên phải mô tả HỆ THỐNG làm gì, không phải ai làm
+    gì vào tuần nào ("Theo phân công Tuần 1–2, Hùng đã hoàn thành...", "đã
+    hoàn thiện yêu cầu của Mốc M3"). Phần phân công vẫn giữ nguyên ở trang
+    bìa và ở README nên không mất thông tin.
+
+    Chạy lại được nhiều lần: thay xong thì cụm chữ cũ không còn khớp nữa.
+    Lần chạy sau, mỗi cụm được phân biệt làm hai loại — "đã sửa trước đó"
+    (tìm thấy cụm chữ MỚI trong quyển) và "không khớp" (không thấy cả cụ cũ
+    lẫn cụm mới, tức văn bản nguồn đã đổi và cần soát lại bằng tay). Không
+    phân biệt thì mọi lần chạy lại đều in ra một danh sách dài trông như lỗi.
+    """
+    toan_van = "\n".join(
+        [p.text for p in doc.paragraphs]
+        + [c.text for t in doc.tables for row in t.rows for c in row.cells]
+    )
+    doi, da_sua, con_sot = 0, 0, []
+    for cu, moi in SUA_GIONG_TIEN_DO:
+        xong = False
+        for p in doc.paragraphs:
+            if cu in p.text and _thay_trong_doan(p, cu, moi):
+                doi += 1
+                xong = True
+                break
+        if xong:
+            continue
+        for t in doc.tables:
+            for row in t.rows:
+                for c in row.cells:
+                    for p in c.paragraphs:
+                        if cu in p.text and _thay_trong_doan(p, cu, moi):
+                            doi += 1
+                            xong = True
+                            break
+                    if xong:
+                        break
+                if xong:
+                    break
+            if xong:
+                break
+        if xong:
+            continue
+        if moi in toan_van:
+            da_sua += 1          # lần chạy trước đã thay rồi
+        else:
+            con_sot.append(cu[:34])
+
+    tong = len(SUA_GIONG_TIEN_DO)
+    msg = f"viet lai {doi} cum, {da_sua} cum da sua truoc do (tong {tong})"
+    if con_sot:
+        msg += f" · CAN SOAT TAY {len(con_sot)} cum: {'; '.join(con_sot)}"
+    return msg
 
 
 # ==========================================================================
@@ -939,6 +1283,21 @@ def main() -> None:
 
     print("\n[1c] Thay so do ASCII bang anh ve")
     print("    " + buoc1c_thay_so_do(doc))
+
+    print("\n[1d] Chep muc 2.3 day du tu ban cua Hung")
+    print("    " + buoc1d_chep_muc_23(doc))
+
+    print("\n[1e] Chen tieu muc 2.1.5 (ranh gioi tu cai dat / thu vien)")
+    print("    " + buoc1e_tieu_muc_ranh_gioi(doc))
+
+    print("\n[1f] Chen tieu muc 2.3.6 (ket qua thuc nghiem hang moi)")
+    print("    " + buoc1f_ket_qua_23(doc))
+
+    print("\n[1g] Them caption cho hai bang con thieu")
+    print("    " + buoc1g_caption_bang(doc))
+
+    print("\n[1h] Bo van phong bao cao tien do")
+    print("    " + buoc1h_bo_giong_tien_do(doc))
 
     print("\n[2a] Sua cau dan toi hinh/bang theo so moi")
     print("    " + buoc2a_sua_tham_chieu(doc, _tinh_so_moi(doc)))
