@@ -35,6 +35,9 @@ Những chỗ CỐ Ý không đụng tới
 * Caption hình/bảng: căn giữa, in nghiêng, cỡ 12 — tách khỏi thân bài 13 pt
   cho dễ phân biệt, cũng là thông lệ chung của báo cáo khoa học.
 * Danh sách ở các Danh mục đầu quyển: căn trái, không thụt dòng.
+* Bảng DANH MỤC TỪ VIẾT TẮT (bảng duy nhất ở front matter): giữ 13 pt như
+  thân bài, KHÔNG thu về 11 pt — nó là một mục của quyển chứ không phải bảng
+  biểu minh họa, và 3 cột rộng rãi nên 13 pt vừa thừa chỗ.
 
 Chạy (sau scripts/ghep_quyen_bao_cao.py):
 
@@ -194,6 +197,25 @@ def _run_field(p, instr: str) -> None:
     _add(end)
 
 
+def _bang_front_matter(doc: Document) -> set:
+    """
+    Các phần tử ``<w:tbl>`` nằm TRƯỚC đoạn MỞ ĐẦU.
+
+    Phải đi theo thứ tự thật của thân tài liệu, không dùng ``doc.tables``:
+    danh sách đó chỉ cho biết có những bảng nào, không cho biết bảng nào
+    đứng trước mốc MỞ ĐẦU.
+    """
+    out = set()
+    for el in doc.element.body.iterchildren():
+        if el.tag == qn("w:p"):
+            txt = "".join(n.text or "" for n in el.iter(qn("w:t"))).strip()
+            if txt == "MỞ ĐẦU":
+                break
+        elif el.tag == qn("w:tbl"):
+            out.add(el)
+    return out
+
+
 def _don_doan(p) -> None:
     """Xoá hết run trong đoạn — để chạy lại script không nhân đôi số trang."""
     for r in list(p._p.findall(qn("w:r"))):
@@ -351,8 +373,15 @@ def chuan_hoa(doc: Document) -> dict:
     report["khoi_ma_giu_nguyen"] = f"{skipped_code} doan (Consolas - so do ASCII)"
 
     # ---- 4. Bảng: thống nhất Times New Roman, cỡ 11 ----------------------
-    cells = 0
+    # Ngoại lệ: bảng nằm trong front matter (hiện chỉ có bảng DANH MỤC TỪ
+    # VIẾT TẮT) giữ đúng 13 pt như thân bài. Bảng đó chỉ có 3 cột rộng rãi
+    # nên 13 pt vừa thừa chỗ, mà nó là MỘT MỤC của quyển chứ không phải bảng
+    # biểu minh họa — thu nhỏ chữ ở đây là tự tạo ra lỗi "không đúng cỡ 13".
+    front_tbls = _bang_front_matter(doc)
+    cells, cells_front = 0, 0
     for t in doc.tables:
+        la_front = t._tbl in front_tbls
+        size = Pt(13) if la_front else Pt(11)
         for row in t.rows:
             for c in row.cells:
                 for p in c.paragraphs:
@@ -361,9 +390,15 @@ def chuan_hoa(doc: Document) -> dict:
                     for r in p.runs:
                         if not r.text.strip():
                             continue
-                        _style_run(r, Pt(11), bold=bool(r.bold), italic=bool(r.italic))
-                        cells += 1
+                        _style_run(r, size, bold=bool(r.bold), italic=bool(r.italic))
+                        if la_front:
+                            cells_front += 1
+                        else:
+                            cells += 1
     report["bang"] = f"{cells} run trong bang -> TNR 11 (dong nhat)"
+    report["bang_front_matter"] = (
+        f"{cells_front} run (bang tu viet tat) -> TNR 13"
+        if cells_front else "khong co bang nao o front matter")
 
     # ---- 4b. Khối mã / sơ đồ ASCII: thống nhất một cỡ chữ ---------------
     # Đang lẫn 9 / 10 / 10,5 pt. Chọn 9 pt cho cả loạt: dòng dài nhất của sơ

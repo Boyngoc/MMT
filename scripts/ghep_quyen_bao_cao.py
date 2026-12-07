@@ -54,9 +54,10 @@ if str(MMT_ROOT) not in sys.path:
     sys.path.insert(0, str(MMT_ROOT))
 
 from docx import Document  # noqa: E402
+from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT  # noqa: E402
 from docx.enum.text import WD_ALIGN_PARAGRAPH  # noqa: E402
-from docx.oxml import OxmlElement  # noqa: E402
-from docx.oxml.ns import qn  # noqa: E402
+from docx.oxml import OxmlElement, parse_xml  # noqa: E402
+from docx.oxml.ns import nsdecls, qn  # noqa: E402
 from docx.shared import Cm, Pt  # noqa: E402
 
 from experiments.docx_utils import add_table  # noqa: E402
@@ -77,30 +78,45 @@ HUNG = DOCS / "BaoCao_Hung_HoanChinh.docx"
 
 FONT = "Times New Roman"
 
-# Từ viết tắt dùng trong quyển. Chỉ những từ THỰC SỰ xuất hiện mới được đưa
-# vào danh mục — danh mục liệt kê từ không có trong bài là lỗi hình thức.
+# Từ viết tắt dùng trong quyển, dạng (viết tắt, tên đầy đủ tiếng Anh, nghĩa
+# tiếng Việt) — đúng ba cột của bảng danh mục ở bước 4. Chỉ những từ THỰC SỰ
+# xuất hiện mới được đưa vào danh mục: danh mục liệt kê từ không có trong bài
+# là lỗi hình thức.
+#
+# CSDL là từ viết tắt tiếng Việt nên không có tên tiếng Anh — ô đó để trống
+# chứ không bịa ra một cụm tiếng Anh không ai dùng.
 ABBREVIATIONS = [
-    ("AI", "Artificial Intelligence — Trí tuệ nhân tạo"),
-    ("ANN", "Approximate Nearest Neighbors — Tìm láng giềng gần đúng"),
-    ("API", "Application Programming Interface — Giao diện lập trình ứng dụng"),
-    ("CF", "Collaborative Filtering — Lọc cộng tác"),
-    ("CSDL", "Cơ sở dữ liệu"),
-    ("CLI", "Command Line Interface — Giao diện dòng lệnh"),
-    ("CORS", "Cross-Origin Resource Sharing — Chia sẻ tài nguyên khác nguồn"),
-    ("EDA", "Exploratory Data Analysis — Phân tích khám phá dữ liệu"),
-    ("IDF", "Inverse Document Frequency — Tần suất nghịch đảo văn bản"),
-    ("JSON", "JavaScript Object Notation — Định dạng trao đổi dữ liệu"),
-    ("KNN", "K-Nearest Neighbors — K láng giềng gần nhất"),
-    ("LSA", "Latent Semantic Analysis — Phân tích ngữ nghĩa tiềm ẩn"),
-    ("MAE", "Mean Absolute Error — Sai số tuyệt đối trung bình"),
-    ("NDCG", "Normalized Discounted Cumulative Gain — Độ đo xếp hạng chuẩn hóa"),
-    ("REST", "Representational State Transfer — Kiểu kiến trúc dịch vụ web"),
-    ("RMSE", "Root Mean Squared Error — Căn bậc hai sai số bình phương trung bình"),
-    ("SPA", "Single Page Application — Ứng dụng web một trang"),
-    ("SVD", "Singular Value Decomposition — Phân rã giá trị kỳ dị"),
-    ("SQL", "Structured Query Language — Ngôn ngữ truy vấn có cấu trúc"),
-    ("TF-IDF", "Term Frequency – Inverse Document Frequency"),
+    ("AI", "Artificial Intelligence", "Trí tuệ nhân tạo"),
+    ("ANN", "Approximate Nearest Neighbors", "Tìm láng giềng gần đúng"),
+    ("API", "Application Programming Interface",
+     "Giao diện lập trình ứng dụng"),
+    ("CF", "Collaborative Filtering", "Lọc cộng tác"),
+    ("CLI", "Command Line Interface", "Giao diện dòng lệnh"),
+    ("CORS", "Cross-Origin Resource Sharing",
+     "Chia sẻ tài nguyên khác nguồn"),
+    ("CSDL", "", "Cơ sở dữ liệu"),
+    ("EDA", "Exploratory Data Analysis", "Phân tích khám phá dữ liệu"),
+    ("IDF", "Inverse Document Frequency", "Tần suất nghịch đảo văn bản"),
+    ("JSON", "JavaScript Object Notation", "Định dạng trao đổi dữ liệu"),
+    ("KNN", "K-Nearest Neighbors", "K láng giềng gần nhất"),
+    ("LSA", "Latent Semantic Analysis", "Phân tích ngữ nghĩa tiềm ẩn"),
+    ("MAE", "Mean Absolute Error", "Sai số tuyệt đối trung bình"),
+    ("NDCG", "Normalized Discounted Cumulative Gain",
+     "Độ đo chất lượng xếp hạng đã chuẩn hóa"),
+    ("REST", "Representational State Transfer",
+     "Kiểu kiến trúc dịch vụ web"),
+    ("RMSE", "Root Mean Squared Error",
+     "Căn bậc hai sai số bình phương trung bình"),
+    ("SPA", "Single Page Application", "Ứng dụng web một trang"),
+    ("SQL", "Structured Query Language", "Ngôn ngữ truy vấn có cấu trúc"),
+    ("SVD", "Singular Value Decomposition", "Phân rã giá trị kỳ dị"),
+    ("TF-IDF", "Term Frequency – Inverse Document Frequency",
+     "Tần suất từ – Tần suất nghịch đảo văn bản"),
 ]
+
+# Ba cột của bảng danh mục từ viết tắt (cm). Tổng 16,5 cm = đúng khung chữ.
+VIET_TAT_HEADER = ["Từ viết tắt", "Tên đầy đủ (tiếng Anh)", "Nghĩa tiếng Việt"]
+VIET_TAT_WIDTHS = [2.4, 7.1, 7.0]
 
 # Tiêu đề cấp 1 (mỗi mục ở đầu một trang mới, căn giữa)
 MAJOR_TITLES = (
@@ -1090,6 +1106,61 @@ def _add_toc_field(p_el) -> None:
     _run(end)
 
 
+def _bang_viet_tat(doc: Document, after_el, header: list[str],
+                   rows: list[tuple], widths: list[float]):
+    """
+    Dựng bảng danh mục từ viết tắt rồi dời lên ngay sau ``after_el``.
+
+    Không dùng ``add_table`` dùng chung vì hàm đó luôn kèm một caption
+    "Bảng x.y" — danh mục từ viết tắt là một mục đầu quyển, không phải bảng
+    biểu của thân bài, nên KHÔNG được có caption (có caption là nó lọt vào
+    DANH MỤC BẢNG BIỂU, thành ra danh mục lại liệt kê chính một danh mục).
+
+    Viền và nền đầu bảng đặt giống mọi bảng khác trong quyển cho đồng bộ.
+    python-docx chỉ biết thêm bảng vào cuối tài liệu, nên dựng ở cuối rồi
+    dời lên.
+    """
+    tbl = doc.add_table(rows=1 + len(rows), cols=len(header))
+    tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    tbl.autofit = False
+    tbl._tbl.tblPr.append(parse_xml(
+        f'<w:tblBorders {nsdecls("w")}>'
+        '<w:top w:val="single" w:sz="6" w:space="0" w:color="333333"/>'
+        '<w:bottom w:val="single" w:sz="6" w:space="0" w:color="333333"/>'
+        '<w:left w:val="single" w:sz="6" w:space="0" w:color="333333"/>'
+        '<w:right w:val="single" w:sz="6" w:space="0" w:color="333333"/>'
+        '<w:insideH w:val="single" w:sz="4" w:space="0" w:color="888888"/>'
+        '<w:insideV w:val="single" w:sz="4" w:space="0" w:color="888888"/>'
+        "</w:tblBorders>"
+    ))
+
+    for r_idx, vals in enumerate([header] + [list(r) for r in rows]):
+        for c_idx, val in enumerate(vals):
+            cell = tbl.rows[r_idx].cells[c_idx]
+            cell.width = Cm(widths[c_idx])
+            cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+            if r_idx == 0:
+                cell._tc.get_or_add_tcPr().append(
+                    parse_xml(f'<w:shd {nsdecls("w")} w:fill="E9ECEF"/>'))
+            p = cell.paragraphs[0]
+            # Cột "Từ viết tắt" căn giữa và in đậm cho dễ tra; hai cột còn
+            # lại căn trái. Hàng đầu căn giữa cả ba cột.
+            giua = r_idx == 0 or c_idx == 0
+            p.alignment = (WD_ALIGN_PARAGRAPH.CENTER if giua
+                           else WD_ALIGN_PARAGRAPH.LEFT)
+            pf = p.paragraph_format
+            pf.first_line_indent = Cm(0)
+            pf.space_before = Pt(2)
+            pf.space_after = Pt(2)
+            pf.line_spacing = 1.2
+            _set_font(p.add_run(str(val)), size=Pt(13),
+                      bold=(r_idx == 0 or c_idx == 0))
+
+    tbl._tbl.getparent().remove(tbl._tbl)
+    after_el.addnext(tbl._tbl)
+    return tbl._tbl
+
+
 def buoc4_danh_muc(doc: Document, figures: list[str], tables: list[str]) -> str:
     # tìm đoạn "MỤC LỤC" đã có sẵn; các danh mục chèn ngay sau nó
     muc_luc = None
@@ -1145,21 +1216,31 @@ def buoc4_danh_muc(doc: Document, figures: list[str], tables: list[str]) -> str:
         cursor = _new_para(cursor)
         _add_text(cursor, cap, size=Pt(13))
 
-    # --- danh mục từ viết tắt ---
+    # --- danh mục từ viết tắt (dạng bảng ba cột) ---
+    # Trước đây mỗi từ là một đoạn "AI<tab>Artificial Intelligence — Trí tuệ
+    # nhân tạo". Tab không phải cột thật: độ rộng phụ thuộc điểm dừng tab của
+    # Word nên từ dài như TF-IDF đẩy lệch hẳn cột nghĩa, và dòng nào dài quá
+    # một dòng thì phần xuống dòng tụt về sát lề trái, đọc rất khó. Bảng ba
+    # cột cho thẳng cột và tách rõ tên tiếng Anh với nghĩa tiếng Việt.
     full_text = "\n".join(p.text for p in doc.paragraphs)
-    used = [(a, m) for a, m in ABBREVIATIONS
-            if re.search(r"\b" + re.escape(a) + r"\b", full_text)]
+    # Sắp theo thứ tự chữ cái ngay ở đây, không tin vào thứ tự người gõ
+    # trong ABBREVIATIONS: thêm một từ mới vào cuối danh sách là bảng lệch
+    # thứ tự mà không ai để ý.
+    used = sorted(
+        (row for row in ABBREVIATIONS
+         if re.search(r"\b" + re.escape(row[0]) + r"\b", full_text)),
+        key=lambda row: row[0].upper(),
+    )
     cursor = _new_para(cursor, WD_ALIGN_PARAGRAPH.CENTER, page_break=True)
     _add_text(cursor, "DANH MỤC TỪ VIẾT TẮT", size=Pt(15), bold=True)
     _set_outline_el(cursor, 0)
-    for abbr, meaning in used:
-        cursor = _new_para(cursor)
-        _add_text(cursor, abbr + "\t", bold=True)
-        _add_text(cursor, meaning)
+    if used:
+        cursor = _bang_viet_tat(doc, cursor, VIET_TAT_HEADER, used,
+                                VIET_TAT_WIDTHS)
 
     return (f"muc luc (field TOC) · {len(figures)} hinh · {len(tables)} bang · "
-            f"{len(used)} tu viet tat"
-            + (f" · don {removed} doan cu" if removed else ""))
+            f"bang {len(used)} tu viet tat"
+            + (f" · don {removed} phan tu cu" if removed else ""))
 
 
 # ==========================================================================
