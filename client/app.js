@@ -17,9 +17,38 @@ const API_BASE_URL = "http://localhost:8000";
 // Trạng thái ứng dụng
 const state = {
     currentTab: "movie", // 'movie' | 'document' | 'newitem'
-    currentUser: "user_1",
+    currentUser: "1",
     topN: 6,
+    algo: "item_based",     // khóa biến thể thuật toán gửi kèm mỗi request
     isBackendOnline: false,
+    algorithms: null,       // danh sách biến thể lấy từ GET / của server
+};
+
+// Danh sách biến thể thuật toán dùng khi CHƯA kết nối được server. Khi server
+// sống thì danh sách thật lấy từ `GET /` (trường `algorithms`) nên hai phía
+// không bao giờ lệch nhau; bảng dưới chỉ để chế độ demo ngoại tuyến vẫn có
+// nội dung hiển thị.
+const FALLBACK_ALGORITHMS = {
+    movie: [
+        { key: "item_based", label: "Item-based KNN · Adjusted Cosine (mặc định)" },
+        { key: "user_based", label: "User-based KNN · Pearson Correlation" },
+    ],
+    document: [
+        { key: "svd_cosine", label: "TF-IDF + TruncatedSVD(50) + Cosine (mặc định)" },
+        { key: "tfidf_cosine", label: "TF-IDF thuần + Cosine (không giảm chiều)" },
+    ],
+    newitem: [
+        { key: "hybrid", label: "Content-based KNN + Hybrid Switching (mặc định)" },
+        { key: "content_knn", label: "Content-based KNN thuần (chỉ vector đặc trưng)" },
+    ],
+};
+
+// Cách gọi người dùng ở từng tab, dùng cho nhãn các mục trong ô chọn khi
+// danh sách id lấy từ server (server chỉ trả id, không trả tên).
+const USER_NOUN = {
+    movie: "Người xem",
+    document: "Bạn đọc",
+    newitem: "Khách hàng",
 };
 
 // ==========================================================================
@@ -247,12 +276,20 @@ const MOCK_DATA = {
 // ==========================================================================
 // KHỞI TẠO VÀ SỰ KIỆN GIAO DIỆN
 // ==========================================================================
-document.addEventListener("DOMContentLoaded", () => {
+// Thứ tự ở đây là có chủ đích và PHẢI giữ nguyên `await`:
+// `checkBackendConnection()` là hàm async, trước đây được gọi mà không chờ
+// nên `loadRecommendations()` chạy khi `state.isBackendOnline` vẫn còn false.
+// Hậu quả: lần mở trang đầu tiên luôn vẽ dữ liệu mô phỏng trong khi thanh
+// trạng thái đã kịp chuyển sang "đã kết nối" — người xem tưởng đang nhìn kết
+// quả của nhân KNN thật. Phải biết server sống hay chết TRƯỚC khi quyết định
+// lấy dữ liệu ở đâu.
+document.addEventListener("DOMContentLoaded", async () => {
     initElements();
-    checkBackendConnection();
     bindEvents();
-    renderUserSelector();
-    loadRecommendations();
+    await checkBackendConnection();
+    renderAlgoSelector();
+    await renderUserSelector();
+    await loadRecommendations();
 });
 
 let el = {};
@@ -284,48 +321,105 @@ function initElements() {
 async function checkBackendConnection() {
     try {
         const res = await fetch(`${API_BASE_URL}/`, { method: "GET", signal: AbortSignal.timeout(1500) });
-        if (res.ok) {
-            state.isBackendOnline = true;
-            el.backendStatusBadge.className = "status-badge online";
-            el.statusText.textContent = "Backend FastAPI: Sẵn sàng (Port 8000)";
-            showNotice("Đã kết nối trực tiếp đến máy chủ FastAPI. Dữ liệu tính toán từ nhân KNN thực tế!", "info");
-        } else {
-            throw new Error("Server not OK");
-        }
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+        const info = await res.json();
+        state.isBackendOnline = true;
+        // Server công bố luôn các biến thể thuật toán nó chạy được; lấy theo
+        // đó thì thêm biến thể mới ở server là giao diện tự có thêm mục.
+        state.algorithms = info.algorithms || null;
+
+        el.backendStatusBadge.className = "status-badge online";
+        el.statusText.textContent = "Backend FastAPI: Sẵn sàng (Port 8000)";
+        showNotice("Đã kết nối trực tiếp đến máy chủ FastAPI. Dữ liệu tính toán từ nhân KNN thực tế!", "info");
     } catch (e) {
         state.isBackendOnline = false;
+        state.algorithms = null;
         el.backendStatusBadge.className = "status-badge offline";
         el.statusText.textContent = "Chế độ Demo (Offline Mockup)";
+        showNotice("Chưa kết nối được máy chủ FastAPI (cổng 8000). Toàn bộ số liệu dưới đây là DỮ LIỆU MÔ PHỎNG.", "warn");
     }
 }
 
+// Hẹn giờ tự ẩn của thông báo đang hiện; giữ ở ngoài để lần gọi sau hủy
+// được lần trước, nếu không hai thông báo chồng nhau sẽ ẩn lẫn của nhau.
+let noticeTimer = null;
+
+/**
+ * Hiện dải thông báo.
+ *
+ * `type` quyết định cả màu lẫn tuổi thọ: "info" chỉ là xác nhận kết nối nên
+ * tự rút lui sau vài giây để khỏi chiếm chỗ vĩnh viễn trên màn hình, còn
+ * "warn" và "error" phải ở lại tới khi người dùng tự đóng — đó là những tin
+ * mà bỏ lỡ sẽ dẫn tới hiểu sai số liệu đang xem.
+ */
 function showNotice(msg, type = "warn") {
-    el.noticeBanner.textContent = msg;
+    el.noticeBanner.innerHTML = "";
+
+    const text = document.createElement("span");
+    text.className = "notice-text";
+    text.textContent = msg;
+
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "notice-close";
+    close.setAttribute("aria-label", "Đóng thông báo");
+    close.textContent = "×";
+    close.addEventListener("click", hideNotice);
+
+    el.noticeBanner.append(text, close);
     el.noticeBanner.className = `notice-banner ${type}`;
-    el.noticeBanner.classList.remove("hidden");
+
+    clearTimeout(noticeTimer);
+    if (type === "info") {
+        noticeTimer = setTimeout(hideNotice, 6000);
+    }
+}
+
+function hideNotice() {
+    clearTimeout(noticeTimer);
+    noticeTimer = null;
+    el.noticeBanner.classList.add("hidden");
 }
 
 function bindEvents() {
     // Chuyển Tab
     el.tabs.forEach((tab) => {
         tab.addEventListener("click", () => {
-            el.tabs.forEach((t) => t.classList.remove("active"));
+            el.tabs.forEach((t) => {
+                t.classList.remove("active");
+                t.setAttribute("aria-selected", "false");
+            });
             tab.classList.add("active");
+            tab.setAttribute("aria-selected", "true");
             state.currentTab = tab.dataset.tab;
             onTabChanged();
         });
     });
 
-    // Thay đổi số lượng Top-N
+    // Thay đổi số lượng Top-N. Tách làm hai sự kiện có chủ đích: "input" bắn
+    // liên tục trong lúc kéo nên chỉ cập nhật con số hiển thị, còn "change"
+    // bắn một lần khi nhả chuột mới gọi lại API. Trước đây chỉ có "input" nên
+    // kéo xong vẫn phải bấm nút mới thấy thay đổi.
     el.topNSlider.addEventListener("input", (e) => {
         state.topN = parseInt(e.target.value, 10);
         el.topNValue.textContent = state.topN;
+    });
+    el.topNSlider.addEventListener("change", () => {
+        loadRecommendations();
     });
 
     // Thay đổi User
     el.userSelect.addEventListener("change", (e) => {
         state.currentUser = e.target.value;
         updateUserContextInfo();
+        loadRecommendations();
+    });
+
+    // Thay đổi Phương pháp / Độ đo — thiếu đúng chỗ này là ô chọn trở thành
+    // nút trang trí: người dùng đổi thuật toán mà không có gì xảy ra.
+    el.metricSelect.addEventListener("change", (e) => {
+        state.algo = e.target.value;
         loadRecommendations();
     });
 
@@ -336,60 +430,137 @@ function bindEvents() {
 }
 
 // Cập nhật giao diện khi chuyển Tab
-function onTabChanged() {
+async function onTabChanged() {
     if (state.currentTab === "movie") {
         el.sectionTitle.textContent = "🎬 Danh sách Phim gợi ý (MovieLens CF)";
         el.sectionDesc.textContent = "Dự đoán rating bằng thuật toán KNN Lọc cộng tác (Collaborative Filtering).";
         el.userSelectLabel.textContent = "Chọn Người xem phim:";
-        el.metricSelect.innerHTML = `
-            <option value="item_based">Item-based KNN (Adjusted Cosine - Mặc định)</option>
-            <option value="user_based">User-based KNN (Pearson Correlation)</option>
-        `;
     } else if (state.currentTab === "document") {
         el.sectionTitle.textContent = "📄 Danh sách Tài liệu gợi ý tải về (TF-IDF + Cosine)";
         el.sectionDesc.textContent = "Gợi ý tài liệu học tập từ phản hồi tiềm ẩn (Implicit Feedback) và phân tích ngữ nghĩa LSA.";
         el.userSelectLabel.textContent = "Chọn Sinh viên / Bạn đọc:";
-        el.metricSelect.innerHTML = `
-            <option value="tfidf_cosine">TF-IDF + Cosine Similarity (max_features=5000)</option>
-            <option value="svd_cosine">TruncatedSVD + Cosine (Giảm chiều LSA)</option>
-        `;
     } else if (state.currentTab === "newitem") {
         el.sectionTitle.textContent = "🛍️ Gợi ý Hàng mới ra mắt (Cold-Start Hybrid)";
         el.sectionDesc.textContent = "Khắc phục hiện tượng mặt hàng mới chưa có tương tác thông qua vector đặc trưng sản phẩm.";
         el.userSelectLabel.textContent = "Chọn Khách hàng:";
-        el.metricSelect.innerHTML = `
-            <option value="hybrid">Content-Based KNN + Hybrid Switching</option>
-            <option value="item_feature">Cosine Similarity trên Vector đặc trưng</option>
-        `;
     }
 
-    renderUserSelector();
-    loadRecommendations();
+    renderAlgoSelector();
+    await renderUserSelector();
+    await loadRecommendations();
+}
+
+/**
+ * Đổ danh sách biến thể thuật toán cho tab hiện tại vào ô "Phương pháp / Độ đo".
+ *
+ * Trước đây ô này chỉ là nhãn trang trí: nội dung do JS ghi cứng theo tab,
+ * không có sự kiện `change` và giá trị không bao giờ được gửi lên server, nên
+ * chọn Item-based hay User-based đều ra đúng một kết quả. Giờ các khóa ở đây
+ * chính là khóa `algo` mà `GET /recommend/{domain}` chấp nhận.
+ */
+function renderAlgoSelector() {
+    const list =
+        (state.algorithms && state.algorithms[state.currentTab]) ||
+        FALLBACK_ALGORITHMS[state.currentTab];
+
+    el.metricSelect.innerHTML = "";
+    list.forEach((a) => {
+        const opt = document.createElement("option");
+        opt.value = a.key;
+        opt.textContent = a.label;
+        el.metricSelect.appendChild(opt);
+    });
+
+    state.algo = list[0].key;
+    el.metricSelect.value = state.algo;
 }
 
 // Đổ dữ liệu người dùng vào Select
-function renderUserSelector() {
+//
+// Khi server sống thì id phải lấy từ `GET /users?domain=` chứ không lấy từ
+// MOCK_DATA: danh sách ghi cứng có thể trỏ tới người dùng không tồn tại trong
+// dữ liệu đang chạy, và khi đó server trả 404 còn giao diện lặng lẽ rơi về
+// dữ liệu mô phỏng trong lúc vẫn báo "đã kết nối".
+async function renderUserSelector() {
     const tabData = MOCK_DATA[state.currentTab];
-    if (!tabData) return;
+    let options = null;
+
+    if (state.isBackendOnline) {
+        try {
+            const res = await fetch(
+                `${API_BASE_URL}/users?domain=${state.currentTab}&limit=20`
+            );
+            if (res.ok) {
+                const data = await res.json();
+                if (Array.isArray(data.user_ids) && data.user_ids.length > 0) {
+                    const noun = USER_NOUN[state.currentTab] || "Người dùng";
+                    options = data.user_ids.map((id) => ({
+                        id: String(id),
+                        name: `${noun} #${id}`,
+                    }));
+                }
+            }
+        } catch (err) {
+            console.warn("Không lấy được danh sách người dùng từ API:", err);
+        }
+    }
+
+    if (!options) {
+        options = tabData.users.map((u) => ({ id: u.id, name: u.name }));
+    }
 
     el.userSelect.innerHTML = "";
-    tabData.users.forEach((u) => {
+    options.forEach((u) => {
         const opt = document.createElement("option");
         opt.value = u.id;
         opt.textContent = u.name;
         el.userSelect.appendChild(opt);
     });
 
-    state.currentUser = tabData.users[0].id;
+    state.currentUser = options[0].id;
     updateUserContextInfo();
 }
 
-function updateUserContextInfo() {
+/** Nhãn đang hiển thị của người dùng được chọn. */
+function currentUserLabel() {
+    const opt = el.userSelect.options[el.userSelect.selectedIndex];
+    return opt ? opt.textContent : `Người dùng ${state.currentUser}`;
+}
+
+/**
+ * Dải thông tin "Lịch sử tương tác".
+ *
+ * `profile` là phần `profile` trong phản hồi của server — lịch sử THẬT mà mô
+ * hình đã nhìn thấy. Chỉ khi không có nó (chế độ ngoại tuyến) mới dùng đoạn
+ * mô tả mô phỏng, và khi đó phải nói rõ là dữ liệu mô phỏng: trước đây dải này
+ * luôn hiện lịch sử bịa, mâu thuẫn ngay với danh sách gợi ý thật bên dưới.
+ *
+ * `forceMock` dành cho trường hợp đang online nhưng request hỏng: thẻ gợi ý
+ * bên dưới lúc đó là dữ liệu mô phỏng nên dải này phải nói đúng như vậy. Thiếu
+ * cờ đó thì dải kẹt vĩnh viễn ở dòng "đang lấy lịch sử tương tác từ máy chủ…".
+ */
+function updateUserContextInfo(profile, forceMock) {
+    if (profile && profile.summary) {
+        setContextBanner(`Lịch sử tương tác của ${currentUserLabel()}:`, profile.summary);
+        return;
+    }
+
+    if (state.isBackendOnline && !forceMock) {
+        setContextBanner(currentUserLabel(), "— đang lấy lịch sử tương tác từ máy chủ…");
+        return;
+    }
+
     const tabData = MOCK_DATA[state.currentTab];
     const u = tabData.users.find((x) => x.id === state.currentUser) || tabData.users[0];
-    el.userContextBanner.innerHTML = `
-        <strong>Lịch sử tương tác của ${u.name}:</strong> ${u.history}
-    `;
+    setContextBanner(`Lịch sử tương tác của ${u.name} (dữ liệu mô phỏng):`, u.history);
+}
+
+/** Ghi dải lịch sử bằng node văn bản, không ghép chuỗi HTML. */
+function setContextBanner(strongText, rest) {
+    el.userContextBanner.textContent = "";
+    const label = document.createElement("strong");
+    label.textContent = strongText;
+    el.userContextBanner.append(label, document.createTextNode(" " + rest));
 }
 
 // ==========================================================================
@@ -401,23 +572,47 @@ async function loadRecommendations() {
     el.emptyState.classList.add("hidden");
 
     let recs = [];
+    let fromServer = false;
+    let apiError = "";
+    let algoName = "";
 
-    // 1. Thử gọi API Backend nếu online
+    // 1. Thử gọi API Backend nếu online. `algo` là biến thể thuật toán đang
+    //    chọn ở ô "Phương pháp / Độ đo" — không gửi tham số này thì server
+    //    luôn chạy mặc định và ô chọn trở nên vô nghĩa.
     if (state.isBackendOnline) {
+        const endpoint =
+            `${API_BASE_URL}/recommend/${state.currentTab}` +
+            `?user_id=${encodeURIComponent(state.currentUser)}` +
+            `&n=${state.topN}` +
+            `&algo=${encodeURIComponent(state.algo)}`;
         try {
-            let endpoint = `${API_BASE_URL}/recommend/${state.currentTab}?user_id=${state.currentUser}&n=${state.topN}`;
             const res = await fetch(endpoint);
             if (res.ok) {
                 const data = await res.json();
                 recs = data.recommendations || [];
+                algoName = data.algorithm || "";
+                fromServer = true;
+                updateUserContextInfo(data.profile);
+            } else {
+                const body = await res.json().catch(() => ({}));
+                apiError = body.detail || `HTTP ${res.status}`;
             }
         } catch (err) {
-            console.warn("Không gọi được API, tự động chuyển về dữ liệu mẫu:", err);
+            apiError = err.message || String(err);
         }
     }
 
-    // 2. Nếu không có dữ liệu API, dùng Mock Dataset
-    if (!recs || recs.length === 0) {
+    // 2. Nếu không có dữ liệu API, dùng Mock Dataset — nhưng phải NÓI RÕ, vì
+    //    rơi về dữ liệu mô phỏng trong im lặng trong khi thanh trạng thái vẫn
+    //    báo "đã kết nối" là cách hỏng khó phát hiện nhất khi demo.
+    if (!fromServer) {
+        if (state.isBackendOnline) {
+            showNotice(
+                `Máy chủ không trả được kết quả (${apiError}). Đang hiển thị DỮ LIỆU MÔ PHỎNG.`,
+                "error"
+            );
+            updateUserContextInfo(null, true);
+        }
         await new Promise((r) => setTimeout(r, 200)); // Hiệu ứng mượt mà
         const tabData = MOCK_DATA[state.currentTab];
         const userRecs = tabData.recs[state.currentUser] || Object.values(tabData.recs)[0] || [];
@@ -432,7 +627,9 @@ async function loadRecommendations() {
         return;
     }
 
-    el.resultsCount.textContent = `${recs.length} kết quả Top-${state.topN}`;
+    el.resultsCount.textContent = fromServer
+        ? `${recs.length} kết quả · ${algoName}`
+        : `${recs.length} kết quả Top-${state.topN} (mô phỏng)`;
 
     // Render Cards
     recs.forEach((item, index) => {
@@ -441,50 +638,78 @@ async function loadRecommendations() {
     });
 }
 
-/**
- * Tạo phần tử DOM Card cho một kết quả gợi ý.
- * BẮT BUỘC CÓ: Khối .explain-box giải thích "Vì bạn đã thích X"
- */
-function createRecommendationCard(item, rank) {
-    const card = document.createElement("article");
-    card.className = "rec-card";
-
-    const tagsHtml = (item.tags || [])
-        .map((t) => `<span class="tag-chip">#${t}</span>`)
-        .join("");
-
-    card.innerHTML = `
-        <div>
-            <div class="card-top">
-                <span class="card-rank">#${rank}</span>
-                <span class="card-category">${item.category || "Chung"}</span>
-            </div>
-
-            <h3 class="card-title">${item.title}</h3>
-            <p class="card-description">${item.description || "Nội dung đề xuất phù hợp với sở thích của bạn."}</p>
-
-            <div class="card-tags">
-                ${tagsHtml}
-            </div>
-        </div>
-
-        <div>
-            <div class="card-metric-row">
-                <span class="score-badge">
-                    <span>⚡</span> ${item.scoreLabel || `Điểm phù hợp: ${(item.score || 0.95).toFixed(2)}`}
-                </span>
-            </div>
-
-            <!-- KHỐI GIẢI THÍCH LÝ DO GỢI Ý (EXPLAINABLE AI) -->
-            <div class="explain-box">
-                <span class="explain-icon">💡</span>
-                <div class="explain-text">
-                    <strong>Lý do gợi ý:</strong> ${item.reason || "Dựa trên các hành vi tương tự trong quá khứ của bạn."}
-                </div>
-            </div>
-        </div>
-    `;
-
-    return card;
+/** Tạo phần tử con đơn giản: thẻ, lớp CSS, nội dung chữ. */
+function elt(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
 }
 
+/**
+ * Tạo phần tử DOM Card cho một kết quả gợi ý.
+ * BẮT BUỘC CÓ: khối .explain-box giải thích "Vì bạn đã thích X".
+ *
+ * Dựng bằng createElement + textContent chứ không ghép chuỗi vào innerHTML:
+ * tên tài liệu và sản phẩm đến từ tệp CSV, nên một dấu nhỏ hơn trong tiêu đề
+ * cũng đủ làm vỡ thẻ, và nếu dữ liệu ấy về sau do người dùng nhập thì đó là
+ * lỗ hổng XSS thực sự. textContent không bao giờ diễn giải chuỗi thành HTML.
+ */
+function createRecommendationCard(item, rank) {
+    const card = elt("article", "rec-card");
+
+    // --- Nửa trên: hạng, danh mục, tiêu đề, mô tả, thẻ từ khóa ---
+    const head = document.createElement("div");
+
+    const top = elt("div", "card-top");
+    top.append(
+        elt("span", "card-rank", `#${rank}`),
+        elt("span", "card-category", item.category || "Chung")
+    );
+
+    const tagsBox = elt("div", "card-tags");
+    (item.tags || []).forEach((t) => tagsBox.append(elt("span", "tag-chip", `#${t}`)));
+
+    head.append(
+        top,
+        elt("h3", "card-title", item.title),
+        elt(
+            "p",
+            "card-description",
+            item.description || "Nội dung đề xuất phù hợp với sở thích của bạn."
+        ),
+        tagsBox
+    );
+
+    // --- Nửa dưới: điểm và lý do gợi ý ---
+    const foot = document.createElement("div");
+
+    const metricRow = elt("div", "card-metric-row");
+    const badge = elt("span", "score-badge");
+    badge.append(
+        elt("span", null, "⚡"),
+        document.createTextNode(
+            " " +
+                (item.scoreLabel ||
+                    `Điểm phù hợp: ${(item.score || 0.95).toFixed(2)}`)
+        )
+    );
+    metricRow.append(badge);
+
+    const explain = elt("div", "explain-box");
+    const explainText = elt("div", "explain-text");
+    explainText.append(
+        elt("strong", null, "Lý do gợi ý:"),
+        document.createTextNode(
+            " " +
+                (item.reason ||
+                    "Dựa trên các hành vi tương tự trong quá khứ của bạn.")
+        )
+    );
+    explain.append(elt("span", "explain-icon", "💡"), explainText);
+
+    foot.append(metricRow, explain);
+
+    card.append(head, foot);
+    return card;
+}
