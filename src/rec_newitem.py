@@ -292,6 +292,7 @@ class NewItemRecommender:
         user_id: int,
         item_id: int,
         k: Optional[int] = None,
+        content_only: bool = False,
     ) -> Tuple[float, str, str]:
         """Diem du doan THO, chua kep ve [1, 5].
 
@@ -314,7 +315,11 @@ class NewItemRecommender:
             return float(self.item_mean_ratings[i_idx]), "fallback_item_mean", "User chua co lich su tuong tac"
 
         n_inter = int(self.item_interaction_counts[i_idx])
-        is_cold = n_inter < self.cold_threshold
+        # content_only=True ep di nhanh noi dung cho MOI san pham, ke ca san
+        # pham da du tuong tac. Day la che do doi chung cua Hybrid Switching:
+        # no cho thay phan Item-CF dong gop bao nhieu, va la lua chon ma o
+        # "Phuong phap / Do do" ben client goi xuong.
+        is_cold = content_only or n_inter < self.cold_threshold
 
         if is_cold:
             # Content-based KNN for cold-start / new items
@@ -331,6 +336,9 @@ class NewItemRecommender:
             pred = float(np.dot(top_sims, user_ratings[top_items]) / np.sum(top_sims))
             best_nb = int(top_items[0])
             nb_name = str(self.products_df.loc[best_nb, "name"])
+            if content_only:
+                reason = f"Dac trung noi dung gan '{nb_name}' (cos_sim={top_sims[0]:.3f})"
+                return pred, "content_knn_pure", reason
             reason = f"Hang moi tuong dong '{nb_name}' (cos_sim={top_sims[0]:.3f})"
             return pred, "content_knn_cold_start", reason
 
@@ -368,8 +376,13 @@ class NewItemRecommender:
         top_n: int = 10,
         k: Optional[int] = None,
         include_new_only: bool = False,
+        content_only: bool = False,
     ) -> List[RecommendationItem]:
-        """Recommend Top-N items for a user using Hybrid Switching."""
+        """Recommend Top-N items for a user.
+
+        content_only=False (mac dinh): Hybrid Switching nhu thiet ke goc.
+        content_only=True: chi dung Content-based KNN tren vector dac trung.
+        """
         if user_id not in self.uid_to_idx:
             raise KeyError(f"Unknown user_id={user_id}")
 
@@ -383,7 +396,9 @@ class NewItemRecommender:
             if include_new_only and int(row["is_new_item"]) != 1:
                 continue
             pid = int(row["product_id"])
-            raw, strategy, reason = self._predict_raw(user_id, pid, k=k)
+            raw, strategy, reason = self._predict_raw(
+                user_id, pid, k=k, content_only=content_only
+            )
             candidates.append(
                 (
                     raw,

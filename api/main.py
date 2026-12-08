@@ -96,6 +96,29 @@ DOMAINS = ("movie", "document", "newitem")
 # cả hai phía đúng với quy ước của mình.
 DB_DOMAIN = {"movie": "movie", "document": "document", "newitem": "product"}
 
+# Các biến thể thuật toán mà ô "Phương pháp / Độ đo" của client được phép
+# chọn. Phần tử ĐẦU TIÊN của mỗi miền là mặc định khi request không gửi
+# tham số `algo`, và phải trùng với mô hình mà `_load_engines` nạp sẵn.
+#
+# Danh sách này là hợp đồng chung giữa hai phía: client đọc nó qua `GET /`
+# để dựng danh sách lựa chọn, nên thêm một biến thể ở đây là giao diện tự
+# có thêm mục, không phải sửa hai chỗ rồi lệch nhau.
+ALGO_CHOICES: Dict[str, List[str]] = {
+    "movie": ["item_based", "user_based"],
+    "document": ["svd_cosine", "tfidf_cosine"],
+    "newitem": ["hybrid", "content_knn"],
+}
+
+# Nhãn tiếng Việt hiển thị trên giao diện, giữ cạnh khóa để khỏi lệch.
+ALGO_LABELS: Dict[str, str] = {
+    "item_based": "Item-based KNN · Adjusted Cosine (mặc định)",
+    "user_based": "User-based KNN · Pearson Correlation",
+    "svd_cosine": "TF-IDF + TruncatedSVD(50) + Cosine (mặc định)",
+    "tfidf_cosine": "TF-IDF thuần + Cosine (không giảm chiều)",
+    "hybrid": "Content-based KNN + Hybrid Switching (mặc định)",
+    "content_knn": "Content-based KNN thuần (chỉ vector đặc trưng)",
+}
+
 
 # ==========================================================================
 # Trạng thái toàn cục: các mô hình đã huấn luyện
@@ -107,10 +130,18 @@ class Engines:
     movie: Optional[MovieRecommender] = None
     movie_ratings: Optional[pd.DataFrame] = None
     movie_algo: str = ""
+    # Biến thể user-based của cùng bài toán phim. Giữ sẵn một mô hình đã fit
+    # thứ hai thay vì fit lại theo từng request: ô "Phương pháp / Độ đo" ở
+    # client đổi qua lại liên tục khi demo, fit lại mỗi lần sẽ treo giao diện.
+    movie_ub: Optional[MovieRecommender] = None
+    movie_ub_algo: str = ""
 
     doc: Optional[DocumentRecommender] = None
     doc_history: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)
     doc_algo: str = ""
+    # Biến thể không giảm chiều (TF-IDF thuần) để so sánh với bản SVD/LSA.
+    doc_tfidf: Optional[DocumentRecommender] = None
+    doc_tfidf_algo: str = ""
 
     newitem: Optional[NewItemRecommender] = None
     products: Optional[pd.DataFrame] = None
@@ -151,7 +182,14 @@ def _load_movie(e: Engines) -> None:
     e.movie = MovieRecommender(k=MOVIE_K, user_based=False).fit(R, uids, iids, movies)
     e.movie_ratings = ratings
     e.movie_algo = f"item_knn_adjusted_cosine_k{MOVIE_K}"
+
+    # Ma trận user-user sau khi lọc k-core chỉ cỡ 600x600 nên fit thêm bản
+    # user-based gần như không ảnh hưởng thời gian khởi động, đổi lại giao
+    # diện so sánh được hai hướng tiếp cận của mục 1.3.4 ngay khi demo.
+    e.movie_ub = MovieRecommender(k=MOVIE_K, user_based=True).fit(R, uids, iids, movies)
+    e.movie_ub_algo = f"user_knn_pearson_k{MOVIE_K}"
     print(f"    [movie]    R={R.shape}  k={MOVIE_K}  item-based adjusted-cosine "
+          f"+ user-based pearson "
           f"(loc >={MOVIE_MIN_USER} luot/user, >={MOVIE_MIN_ITEM} luot/phim)")
 
 
@@ -179,7 +217,16 @@ def _load_documents(e: Engines) -> None:
         ]
     e.doc_history = hist
     e.doc_algo = "tfidf_svd50_cosine_knn_k10"
-    print(f"    [document] {len(docs)} tai lieu  {len(hist)} nguoi dung co lich su")
+
+    # Bản không giảm chiều: 400 tài liệu x 5000 đặc trưng là ma trận nhỏ nên
+    # giữ cả hai trong bộ nhớ được, và đây chính là cặp đối chứng cho nhận
+    # xét "SVD làm mượt nhiễu từ vựng" ở phần thực nghiệm.
+    e.doc_tfidf = DocumentRecommender(
+        max_features=5000, ngram_range=(1, 2), n_components=None, k=10
+    ).fit(docs, id_col="doc_id", text_cols=["title", "abstract", "tags"])
+    e.doc_tfidf_algo = "tfidf_raw_cosine_knn_k10"
+    print(f"    [document] {len(docs)} tai lieu  {len(hist)} nguoi dung co lich su"
+          f"  (2 bien the: svd50 + tfidf thuan)")
 
 
 def _load_newitem(e: Engines) -> None:
@@ -358,8 +405,177 @@ def _log(domain: str, mode: str, target: Any, algo: str, ids: List[Any], ms: flo
 
 # --- sinh thẻ kết quả đúng khuôn mà client/app.js đang đọc ----------------
 # client đọc các khóa: id, title, category, description, tags, scoreLabel, reason
-def _movie_cards(user_id: int, n: int) -> List[Dict[str, Any]]:
-    rec = ENGINES.movie
+# ==========================================================================
+# Lớp hiển thị: trả lại dấu tiếng Việt cho chữ sinh từ dữ liệu
+# ==========================================================================
+# Bộ dữ liệu tài liệu và sản phẩm do `experiments/prepare_data.py` sinh ra
+# bằng chữ không dấu, nên giao diện hiện "Chuot may tinh Razer Model-397" —
+# rất lộ trong một đồ án tiếng Việt. KHÔNG sửa ở bộ sinh rồi tạo lại dữ liệu:
+# đổi chữ là đổi token TF-IDF, kéo theo toàn bộ số liệu thực nghiệm của Hùng
+# và các con số đã viết trong quyển báo cáo. Vì vốn từ ở bộ sinh là một tập
+# đóng và nhỏ, dịch ngược ngay lúc hiển thị là cách an toàn nhất: dữ liệu,
+# mô hình và kết quả đánh giá không hề thay đổi.
+#
+# Thứ tự trong bảng có ý nghĩa: cụm dài phải đứng trước cụm ngắn lồng trong
+# nó ("Tai lieu chuyen de" trước "Tai lieu").
+_VI_PHRASES = (
+    # Chủ đề tài liệu
+    ("Tri tue nhan tao & KNN", "Trí tuệ nhân tạo & KNN"),
+    ("Lap trinh Python", "Lập trình Python"),
+    ("Co so du lieu", "Cơ sở dữ liệu"),
+    ("Mang may tinh", "Mạng máy tính"),
+    ("Toan ung dung", "Toán ứng dụng"),
+    ("He goi y", "Hệ gợi ý"),
+    # Nhóm hàng và nhà xuất bản
+    ("Chuot may tinh", "Chuột máy tính"),
+    ("Sach cong nghe", "Sách công nghệ"),
+    ("Dien thoai", "Điện thoại"),
+    ("Ban phim", "Bàn phím"),
+    ("Man hinh", "Màn hình"),
+    ("Phu kien", "Phụ kiện"),
+    ("NXB Giao Duc", "NXB Giáo Dục"),
+    ("NXB Tre", "NXB Trẻ"),
+    # Khung câu của bộ sinh dữ liệu
+    ("Tai lieu chuyen de", "Tài liệu chuyên đề"),
+    ("Tai lieu", "Tài liệu"),
+    ("trinh bay chi tiet cac khai niem", "trình bày chi tiết các khái niệm"),
+    ("kem vi du minh hoa va bai tap thuc hanh", "kèm ví dụ minh họa và bài tập thực hành"),
+    ("thuoc nhom", "thuộc nhóm"),
+    ("thuong hieu", "thương hiệu"),
+    ("noi bat voi", "nổi bật với"),
+    ("- Phan ", "— Phần "),
+    # Lời giải thích do src/rec_newitem.py sinh (module viết không dấu)
+    ("Hang moi tuong dong", "Hàng mới tương đồng"),
+    ("Dac trung noi dung gan", "Đặc trưng nội dung gần"),
+    ("Khach hang thich", "Khách hàng thích"),
+    ("thuong chon SP nay", "thường chọn sản phẩm này"),
+    ("Goi y noi dung theo", "Gợi ý nội dung theo"),
+    ("User hoac san pham chua co du lieu", "Người dùng hoặc sản phẩm chưa có dữ liệu"),
+    ("User chua co lich su tuong tac", "Người dùng chưa có lịch sử tương tác"),
+    ("Khong co dac trung trung khop", "Không có đặc trưng trùng khớp"),
+)
+
+
+def _vi(text: Any) -> str:
+    """Thêm dấu cho chữ lấy từ dữ liệu. Gọi nhiều lần cũng ra một kết quả."""
+    out = str(text)
+    for plain, accented in _VI_PHRASES:
+        if plain in out:
+            out = out.replace(plain, accented)
+    return out
+
+
+def _vnd(amount: float) -> str:
+    """Định dạng tiền theo quy ước Việt Nam: dấu chấm ngăn hàng nghìn."""
+    return f"{amount:,.0f}".replace(",", ".")
+
+
+# Tên tiếng Việt cho mã chiến lược của module hàng mới. Thẻ gợi ý trước đây
+# in thẳng mã nội bộ ("item_cf_hybrid") cho người dùng cuối đọc.
+_NEWITEM_STRATEGY_VI = {
+    "content_knn_cold_start": "Hàng mới, lọc theo nội dung",
+    "content_knn_pure": "Lọc theo nội dung",
+    "content_knn_sparse_fallback": "Lọc theo nội dung (thiếu dữ liệu cộng tác)",
+    "content_knn_fallback": "Lọc theo nội dung",
+    "item_cf_hybrid": "Lọc cộng tác theo sản phẩm",
+    "fallback_global_mean": "Điểm trung bình toàn hệ",
+    "fallback_item_mean": "Điểm trung bình của sản phẩm",
+}
+
+
+def _resolve_algo(domain: str, algo: Optional[str]) -> str:
+    """
+    Chuẩn hóa tham số `algo` của client về một khóa hợp lệ của miền đó.
+
+    Cố ý trả 400 khi khóa lạ thay vì âm thầm dùng mặc định: nếu im lặng thì
+    giao diện đổi lựa chọn mà kết quả không đổi, đúng cái lỗi "ô chọn thuật
+    toán chỉ để trang trí" mà thay đổi này sinh ra để xóa bỏ.
+    """
+    choices = ALGO_CHOICES[domain]
+    if not algo:
+        return choices[0]
+    if algo not in choices:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"algo='{algo}' khong hop le cho mien '{domain}'. "
+                f"Chon mot trong: {', '.join(choices)}."
+            ),
+        )
+    return algo
+
+
+def _algo_name(domain: str, algo: str) -> str:
+    """Tên kỹ thuật của mô hình thực sự chạy, để client hiện đúng cái đã dùng."""
+    if domain == "movie":
+        return ENGINES.movie_ub_algo if algo == "user_based" else ENGINES.movie_algo
+    if domain == "document":
+        return ENGINES.doc_tfidf_algo if algo == "tfidf_cosine" else ENGINES.doc_algo
+    if algo == "content_knn":
+        k = getattr(ENGINES.newitem, "k_neighbors", "")
+        return f"content_knn_pure_k{k}"
+    return ENGINES.newitem_algo
+
+
+def _profile(domain: str, user_id: str) -> Dict[str, Any]:
+    """
+    Lịch sử tương tác THẬT của người dùng, tóm tắt thành một dòng.
+
+    Dải thông tin trên giao diện trước đây lấy từ dữ liệu mô phỏng viết sẵn
+    trong `client/app.js`, nên khi server đã online thì nó mô tả một người
+    dùng không hề tồn tại trong dữ liệu đang chạy — "đã mua MacBook Pro M2"
+    trong khi gợi ý thật là chuột Razer. Hàm này trả về đúng những gì mô
+    hình đã nhìn thấy, để phần giải thích không mâu thuẫn với kết quả.
+    """
+    items: List[str] = []
+    label = "Lịch sử tương tác"
+    try:
+        if domain == "movie" and ENGINES.movie is not None:
+            label = "Đã chấm điểm cao"
+            uid = _as_int(user_id, "user_id")
+            items = [
+                f"{title} ({star:g}★)"
+                for title, star in ENGINES.movie.liked_by(
+                    uid, ENGINES.movie_ratings, top=3
+                )
+            ]
+        elif domain == "document" and ENGINES.doc is not None:
+            label = "Đã tải / đánh dấu"
+            hist = list(ENGINES.doc_history.get(str(user_id), []))
+            if DB is not None:
+                for row in DB.get_user_document_interactions(user_id):
+                    hist.append({"doc_id": row["doc_id"], "weight": row["weight"]})
+            hist.sort(key=lambda h: -float(h["weight"]))
+            for h in hist[:3]:
+                info = ENGINES.doc.doc_map.get(str(h["doc_id"]), {})
+                title = _vi(info.get("title") or h["doc_id"])
+                items.append(f"{title} (trọng số {float(h['weight']):g})")
+        elif domain == "newitem" and ENGINES.newitem is not None:
+            label = "Đã mua / đánh giá"
+            rec = ENGINES.newitem
+            uid = _as_int(user_id, "user_id")
+            row = rec.rating_matrix[rec.uid_to_idx[uid]]
+            for i_idx in np.argsort(row)[::-1][:3]:
+                if row[i_idx] <= 0:
+                    continue
+                name = _vi(rec.products_df.loc[int(i_idx), "name"])
+                items.append(f"{name} ({float(row[i_idx]):g}★)")
+    except (KeyError, IndexError, ValueError, HTTPException):
+        items = []
+
+    summary = f"{label}: " + " · ".join(items) if items else (
+        "Người dùng này chưa có lịch sử tương tác trong dữ liệu."
+    )
+    return {"label": label, "items": items, "summary": summary}
+
+
+def _movie_cards(user_id: int, n: int, algo: str = "item_based") -> List[Dict[str, Any]]:
+    rec = ENGINES.movie_ub if algo == "user_based" else ENGINES.movie
+    if rec is None:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Bien the '{algo}' cua mien movie chua nap duoc.",
+        )
     engine = rec.engine
     if user_id not in engine._upos:
         raise HTTPException(
@@ -370,6 +586,10 @@ def _movie_cards(user_id: int, n: int) -> List[Dict[str, Any]]:
             ),
         )
 
+    # Hàm giải thích của biến thể user-based cần biết người dùng này nằm ở
+    # dòng nào của ma trận tương đồng user-user; gắn tạm vào engine để khỏi
+    # phải đổi chữ ký của _movie_reason cho cả hai hướng.
+    engine._u_self = engine._upos[user_id]
     top = engine.top_n(user_id, n=n)
 
     # Lịch sử chấm điểm cao của chính người này — để nói "vì bạn đã thích X"
@@ -390,9 +610,9 @@ def _movie_cards(user_id: int, n: int) -> List[Dict[str, Any]]:
             "title": rec._title(movie_id),
             "category": genres.replace("|", " | ") or "Chung",
             "description": (
-                f"Phim thuoc the loai {genres.replace('|', ', ')}."
+                f"Phim thuộc thể loại {genres.replace('|', ', ')}."
                 if genres and genres != "(no genres listed)"
-                else "Phim duoc goi y tu lich su danh gia cua ban."
+                else "Phim được gợi ý từ lịch sử đánh giá của bạn."
             ),
             "tags": [g for g in genres.split("|") if g and g != "(no genres listed)"],
             "scoreLabel": f"Điểm dự đoán: {score:.2f} / 5.0 ★",
@@ -411,8 +631,10 @@ def _movie_reason(engine, rec, movie_id: int, rated_ids: List[int], liked) -> st
     thực nhất là: phim đã chấm nào có độ tương đồng cao nhất với phim i.
     Không bịa thêm chữ nào ngoài số liệu lấy từ `engine.sim_`.
     """
+    if engine.user_based:
+        return _movie_reason_user_based(engine, rec, movie_id, liked)
     try:
-        if engine.user_based or engine.sim_ is None or not rated_ids:
+        if engine.sim_ is None or not rated_ids:
             raise ValueError
         ipos = engine._ipos
         i = ipos[movie_id]
@@ -434,8 +656,44 @@ def _movie_reason(engine, rec, movie_id: int, rated_ids: List[int], liked) -> st
         return "Gợi ý từ nhóm người dùng có sở thích gần với bạn"
 
 
-def _doc_cards(user_id: str, n: int) -> List[Dict[str, Any]]:
-    rec = ENGINES.doc
+def _movie_reason_user_based(engine, rec, movie_id: int, liked) -> str:
+    """
+    Giải thích cho biến thể user-based.
+
+    Ở hướng này mô hình không hề dùng độ tương đồng giữa hai bộ phim, nên câu
+    "vì bạn đã xem phim X tương tự" là bịa. Điểm dự đoán là trung bình có
+    trọng số theo độ tương đồng Pearson của NHỮNG NGƯỜI giống mình, vậy lời
+    giải thích trung thực phải nói về người: có bao nhiêu người gần gu đã xem
+    phim này, và người gần nhất chấm mấy sao.
+    """
+    try:
+        i = engine._ipos[movie_id]
+        sim_u = engine.sim_[engine._u_self].copy()
+        sim_u[engine._u_self] = -np.inf
+        raters = engine.mask_[:, i]
+        cand = np.where(raters & np.isfinite(sim_u) & (sim_u > 0))[0]
+        if cand.size == 0:
+            raise ValueError
+        best = cand[int(np.argmax(sim_u[cand]))]
+        return (
+            f"{cand.size} người có gu gần bạn đã xem phim này; gần nhất là "
+            f"người dùng #{engine.user_ids_[best]} "
+            f"(Pearson: {float(sim_u[best]):.2f}, chấm {float(engine.R_[best, i]):g}★)"
+        )
+    except (AttributeError, ValueError, KeyError, IndexError):
+        if liked:
+            title, star = liked[0]
+            return f"Dựa trên lịch sử của bạn, nổi bật là '{title}' ({star:g}★)"
+        return "Gợi ý từ nhóm người dùng có sở thích gần với bạn"
+
+
+def _doc_cards(user_id: str, n: int, algo: str = "svd_cosine") -> List[Dict[str, Any]]:
+    rec = ENGINES.doc_tfidf if algo == "tfidf_cosine" else ENGINES.doc
+    if rec is None:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Bien the '{algo}' cua mien document chua nap duoc.",
+        )
     # Lịch sử = dữ liệu có sẵn + các lượt tải mới ghi qua POST /download,
     # nhờ vậy demo thấy được tác động ngay sau khi bấm tải.
     history = list(ENGINES.doc_history.get(str(user_id), []))
@@ -448,21 +706,36 @@ def _doc_cards(user_id: str, n: int) -> List[Dict[str, Any]]:
             detail=f"Nguoi dung {user_id} chua co lich su tuong tac tai lieu nao.",
         )
 
-    raw = rec.recommend({h["doc_id"]: h["weight"] for h in history}, n=n)
+    liked = {h["doc_id"]: h["weight"] for h in history}
+    raw = rec.recommend(liked, n=n)
     cards = []
     for item in raw:
         tags = item.get("tags") or []
         if isinstance(tags, str):
             tags = [t.strip() for t in tags.split(",") if t.strip()]
+
+        # Mô tả LÀ tóm tắt của chính tài liệu. Trước đây chỗ này in lại
+        # `similarity_to_key` dưới dạng phần trăm, nên thẻ #1 hiện 82,3% còn
+        # thẻ #2 hiện 98,2% và trông như xếp hạng sai. Thực ra hai con số đó
+        # đo hai thứ khác nhau: phần trăm là độ giống MỘT tài liệu nguồn, còn
+        # thứ hạng tính trên điểm tổng hợp của CẢ lịch sử. Bỏ phần trăm khỏi
+        # mô tả, để nó nằm đúng chỗ của nó trong câu giải thích.
+        info = rec.doc_map.get(str(item["doc_id"]), {})
+        abstract = str(info.get("abstract") or "").strip()
+        if len(abstract) > 160:
+            abstract = abstract[:159].rstrip() + "…"
+
         cards.append({
             "id": str(item["doc_id"]),
-            "title": item["title"],
-            "category": item.get("category", "Tài liệu"),
-            "description": f"Độ tương đồng nội dung với tài liệu bạn đã quan tâm: "
-                           f"{item.get('similarity_to_key', 0) * 100:.1f}%",
+            "title": _vi(item["title"]),
+            "category": _vi(item.get("category", "Tài liệu")),
+            "description": _vi(abstract) or "Tài liệu phù hợp với chủ đề bạn đang quan tâm.",
             "tags": tags[:4],
-            "scoreLabel": f"Điểm phù hợp: {item['score']:.3f}",
-            "reason": item.get("reason", ""),
+            "scoreLabel": (
+                f"Điểm phù hợp: {item['score']:.3f} "
+                f"(tổng hợp từ {len(liked)} tài liệu bạn đã tải)"
+            ),
+            "reason": _vi(item.get("reason", "")),
             "score": item["score"],
         })
     return cards
@@ -475,18 +748,26 @@ def _newitem_score_label(item) -> str:
     Điểm dự đoán bị kẹp về thang 1..5, nên những mục mà công thức
     mean-centered Item-CF cho kết quả vượt trần đều hiện đúng 5.00 và trông
     như nhau. Thứ tự xếp hạng thì vẫn đúng (xếp theo điểm thô), nên nhãn kèm
-    luôn điểm thô để người xem thấy được mục nào thực sự nhỉnh hơn.
+    luôn điểm thô để người xem thấy được mục nào thực sự nhỉnh hơn — nhưng
+    diễn đạt bằng tiếng Việt, không in mã chiến lược nội bộ kiểu
+    "item_cf_hybrid" cho người dùng cuối đọc; mã đó đã chuyển thành tên tiếng
+    Việt đứng đầu câu giải thích.
     """
     raw = float(getattr(item, "score_raw", 0.0) or 0.0)
     if raw > item.score + 5e-4:
-        return f"Điểm dự đoán: {item.score:.2f} (thô {raw:.2f} · {item.strategy})"
-    return f"Điểm dự đoán: {item.score:.2f} ({item.strategy})"
+        return (
+            f"Điểm dự đoán: {item.score:.2f} / 5.0 ★ "
+            f"(điểm gốc {raw:.2f}, dùng để xếp hạng)"
+        )
+    return f"Điểm dự đoán: {item.score:.2f} / 5.0 ★"
 
 
-def _newitem_cards(user_id: int, n: int) -> List[Dict[str, Any]]:
+def _newitem_cards(user_id: int, n: int, algo: str = "hybrid") -> List[Dict[str, Any]]:
     rec = ENGINES.newitem
     try:
-        raw = rec.recommend_items_for_user(user_id, top_n=n)
+        raw = rec.recommend_items_for_user(
+            user_id, top_n=n, content_only=(algo == "content_knn")
+        )
     except KeyError:
         raise HTTPException(
             status_code=404,
@@ -499,18 +780,19 @@ def _newitem_cards(user_id: int, n: int) -> List[Dict[str, Any]]:
         info = products.loc[item.target_id] if item.target_id in products.index else None
         tags = str(info["tags"]) if info is not None else ""
         price = float(info["price_vnd"]) if info is not None else 0.0
+        method = _NEWITEM_STRATEGY_VI.get(item.strategy, item.strategy)
         cards.append({
             "id": str(item.target_id),
-            "title": item.name,
-            "category": (f"{info['category']} | {info['brand']}" if info is not None else "Hàng mới"),
+            "title": _vi(item.name),
+            "category": _vi(f"{info['category']} | {info['brand']}") if info is not None else "Hàng mới",
             "description": (
-                f"Giá {price:,.0f} VND. "
+                f"Giá {_vnd(price)} VND. "
                 + ("Hàng mới chưa có lịch sử mua." if info is not None
                    and int(info["is_new_item"]) == 1 else "")
             ).strip(),
             "tags": [t.strip() for t in tags.split(",") if t.strip()][:4],
             "scoreLabel": _newitem_score_label(item),
-            "reason": item.reason,
+            "reason": f"{method} — {_vi(item.reason)}",
             "score": item.score,
         })
     return cards
@@ -532,8 +814,12 @@ def root() -> Dict[str, Any]:
         "version": API_VERSION,
         "status": "ok",
         "engines": ENGINES.status(),
+        "algorithms": {
+            d: [{"key": a, "label": ALGO_LABELS.get(a, a)} for a in choices]
+            for d, choices in ALGO_CHOICES.items()
+        },
         "endpoints": [
-            "GET  /recommend/{movie|document|newitem}?user_id=&n=",
+            "GET  /recommend/{movie|document|newitem}?user_id=&n=&algo=",
             "GET  /recommend/user/{user_id}?domain=&n=",
             "GET  /recommend/item/{item_id}?domain=&n=",
             "POST /rating",
@@ -638,6 +924,8 @@ def recommend_by_domain(
     n: int = Query(10, ge=1, le=50, description="so ket qua top-N"),
     k: Optional[int] = Query(None, ge=1, le=50,
                              description="bi danh cua n (mot so script dung ten k)"),
+    algo: Optional[str] = Query(None,
+                                description="bien the thuat toan, xem ALGO_CHOICES"),
 ) -> Dict[str, Any]:
     """
     Gợi ý top-N cho một người dùng trong một miền dữ liệu.
@@ -650,24 +938,25 @@ def recommend_by_domain(
     uid = _norm_user(user_id)
     if k is not None:
         n = k
+    algo_key = _resolve_algo(domain, algo)
     t0 = time.perf_counter()
 
     if domain == "movie":
-        cards = _movie_cards(_as_int(uid, "user_id"), n)
-        algo = ENGINES.movie_algo
+        cards = _movie_cards(_as_int(uid, "user_id"), n, algo_key)
     elif domain == "document":
-        cards = _doc_cards(uid, n)
-        algo = ENGINES.doc_algo
+        cards = _doc_cards(uid, n, algo_key)
     else:
-        cards = _newitem_cards(_as_int(uid, "user_id"), n)
-        algo = ENGINES.newitem_algo
+        cards = _newitem_cards(_as_int(uid, "user_id"), n, algo_key)
+    algo_name = _algo_name(domain, algo_key)
 
     ms = (time.perf_counter() - t0) * 1000
-    _log(domain, "user", uid, algo, [c["id"] for c in cards], ms)
+    _log(domain, "user", uid, algo_name, [c["id"] for c in cards], ms)
     return {
         "domain": domain,
         "user_id": uid,
-        "algorithm": algo,
+        "algo": algo_key,
+        "algorithm": algo_name,
+        "profile": _profile(domain, uid),
         "count": len(cards),
         "latency_ms": round(ms, 2),
         "recommendations": cards,
@@ -683,12 +972,14 @@ def recommend_for_user(
     user_id: str,
     domain: str = Query("movie", pattern="^(movie|document|newitem)$"),
     n: int = Query(10, ge=1, le=50),
+    algo: Optional[str] = Query(None),
 ) -> Dict[str, Any]:
     """Gợi ý cá nhân hóa cho người dùng (endpoint 1/5 trong thiết kế)."""
     # Gọi trực tiếp như hàm Python nên phải truyền k=None tường minh: nếu bỏ
     # trống, tham số sẽ nhận giá trị mặc định là chính đối tượng Query(...)
-    # chứ không phải None, và nhánh "k ghi đè n" sẽ chạy sai.
-    return recommend_by_domain(domain=domain, user_id=user_id, n=n, k=None)
+    # chứ không phải None, và nhánh "k ghi đè n" sẽ chạy sai. Lý do đó áp
+    # dụng y hệt cho `algo`.
+    return recommend_by_domain(domain=domain, user_id=user_id, n=n, k=None, algo=algo)
 
 
 @app.get("/recommend/item/{item_id}", tags=["recommend"])
