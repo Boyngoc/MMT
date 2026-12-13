@@ -1,7 +1,7 @@
 # BÁO CÁO HỌC THUẬT CHI TIẾT — PHẦN THỰC HIỆN CỦA LINH
 
 **Đề tài:** Tìm hiểu thuật toán KNN và ứng dụng gợi ý xem phim / hàng mới / tài liệu download  
-**Môn học:** Mạng máy tính (MMT)  
+**Môn học:** Trí tuệ nhân tạo (TTNT)  
 **Người thực hiện:** Linh  
 **Phân công đảm nhiệm:**  
 - Chương 1: Mục 1.1, Mục 1.2, Mục 1.3.2  

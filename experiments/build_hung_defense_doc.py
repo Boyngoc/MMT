@@ -43,7 +43,7 @@ def build_defense_doc() -> None:
     p_top = doc.add_paragraph()
     p_top.alignment = 1
     p_top.paragraph_format.space_after = Pt(6)
-    r_top = p_top.add_run("ĐỒ ÁN MÔN MẠNG MÁY TÍNH — TUẦN 6 (BẢO VỆ)\nTÀI LIỆU CHUẨN BỊ CỦA THÀNH VIÊN HÙNG")
+    r_top = p_top.add_run("ĐỒ ÁN MÔN TRÍ TUỆ NHÂN TẠO — TUẦN 6 (BẢO VỆ)\nTÀI LIỆU CHUẨN BỊ CỦA THÀNH VIÊN HÙNG")
     set_run_font(r_top, size=Pt(13.5), bold=True)
 
     add_major_title(doc, "KỊCH BẢN DEMO 5 PHÚT & BỘ CÂU HỎI PHẢN BIỆN")

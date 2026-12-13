@@ -244,7 +244,7 @@ app = FastAPI(
     description=(
         "Server gợi ý cho ba bài toán: xem phim (Collaborative Filtering), "
         "tài liệu download (TF-IDF + Cosine) và hàng mới (Content-based + Hybrid). "
-        "Đồ án môn Mạng máy tính."
+        "Đồ án môn Trí tuệ nhân tạo."
     ),
     version=API_VERSION,
     lifespan=lifespan,
@@ -528,7 +528,7 @@ def root() -> Dict[str, Any]:
     định dùng dữ liệu thật hay dữ liệu mô phỏng.
     """
     return {
-        "service": "He goi y KNN - do an Mang may tinh",
+        "service": "He goi y KNN - do an Tri tue nhan tao",
         "version": API_VERSION,
         "status": "ok",
         "engines": ENGINES.status(),
