@@ -824,7 +824,7 @@ def build_individual_report() -> Path:
     add_body(
         doc,
         "Đồ án: Tìm hiểu thuật toán KNN và ứng dụng gợi ý xem phim, hàng mới, tài "
-        "liệu download. Môn Mạng máy tính.",
+        "liệu download. Môn Trí tuệ nhân tạo.",
         indent=False,
     )
     add_body(

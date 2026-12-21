@@ -11,7 +11,7 @@
 ### SLIDE 1: TRANG TIÊU ĐỀ & MỞ ĐẦU
 - **Tiêu đề Slide:** NGHIÊN CỨU THUẬT TOÁN K-NEAREST NEIGHBORS (KNN) VÀ ỨNG DỤNG XÂY DỰNG HỆ THỐNG GỢI Ý ĐA NHIỆM
 - **Nội dung chính trên Slide:**
-  - Môn học: Mạng máy tính (MMT) — Đồ án cuối kỳ
+  - Môn học: Trí tuệ nhân tạo (TTNT) — Đồ án cuối kỳ
   - Nhóm sinh viên thực hiện: Hoàng (Nhóm trưởng) · **Linh (Báo cáo phần Lý thuyết)** · Hùng
   - Giảng viên hướng dẫn: [Điền tên Giảng viên]
   - Phần 1: Cơ sở lý thuyết Trí tuệ nhân tạo & Thuật toán K-Nearest Neighbors

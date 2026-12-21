@@ -437,7 +437,7 @@ def build_doc() -> None:
     p_top.paragraph_format.first_line_indent = Cm(0)
     p_top.paragraph_format.space_after = Pt(6)
     r_top = p_top.add_run(
-        "MÔN HỌC: MẠNG MÁY TÍNH (MMT)\n"
+        "MÔN HỌC: TRÍ TUỆ NHÂN TẠO (TTNT)\n"
         "ĐỒ ÁN NHÓM: TÌM HIỂU THUẬT TOÁN KNN VÀ ỨNG DỤNG\n"
         "GỢI Ý XEM PHIM / HÀNG MỚI / TÀI LIỆU DOWNLOAD"
     )

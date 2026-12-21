@@ -699,7 +699,7 @@ class DocumentHybridRecommender:
 # 2. Bộ dữ liệu tài liệu mẫu (Sample Dataset)
 # ==========================================================================
 def create_sample_document_dataset() -> List[Dict[str, Any]]:
-    """Tạo bộ dữ liệu tài liệu học tập mẫu môn Mạng máy tính & Trí tuệ nhân tạo."""
+    """Tạo bộ dữ liệu tài liệu học tập mẫu môn Trí tuệ nhân tạo & CNTT."""
     return [
         {
             "doc_id": "doc_01",

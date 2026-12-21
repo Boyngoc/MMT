@@ -151,7 +151,7 @@ def build_linh_individual_report():
     tp.paragraph_format.first_line_indent = Cm(0)
     tp.paragraph_format.space_before = Pt(24)
     tp.paragraph_format.space_after = Pt(12)
-    r1 = tp.add_run("BÁO CÁO HỌC THUẬT CHI TIẾT ĐỒ ÁN MÔN MẠNG MÁY TÍNH\n")
+    r1 = tp.add_run("BÁO CÁO HỌC THUẬT CHI TIẾT ĐỒ ÁN MÔN TRÍ TUỆ NHÂN TẠO\n")
     r1.bold = True
     r1.font.size = Pt(16)
     r2 = tp.add_run("ĐỀ TÀI: TÌM HIỂU THUẬT TOÁN KNN VÀ ỨNG DỤNG HỆ GỢI Ý\n")

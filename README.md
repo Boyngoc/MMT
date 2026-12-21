@@ -1,6 +1,6 @@
 # Tìm hiểu thuật toán KNN và ứng dụng gợi ý
 
-> Đồ án môn **Mạng máy tính (MMT)** · Thời gian: **05/11/2026 → 16/12/2026** (6 tuần)
+> Đồ án môn **Trí tuệ nhân tạo (TTNT)** · Thời gian: **05/11/2026 → 16/12/2026** (6 tuần)
 
 Hệ gợi ý theo mô hình **client – server** dùng thuật toán **K-Nearest Neighbors** cho ba bài toán:
 
