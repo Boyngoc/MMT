@@ -1,150 +1,267 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="vi" data-domain="movie">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Hệ Thống Gợi Ý Đa Nhiệm - K-Nearest Neighbors (KNN)</title>
-    <link rel="stylesheet" href="style.css">
+
+    <!-- Primary SEO Meta Tags -->
+    <title>Gợi ý Xem phim, Tài liệu &amp; Hàng mới bằng KNN | Hệ gợi ý minh bạch</title>
+    <meta name="description"
+        content="Ứng dụng gợi ý xem phim MovieLens, tài liệu học tập và sản phẩm mới bằng thuật toán K-Nearest Neighbors (KNN), hiển thị rõ lý do cho từng gợi ý.">
+    <meta name="keywords"
+        content="KNN, K-Nearest Neighbors, gợi ý xem phim, gợi ý tài liệu, gợi ý hàng mới, hệ gợi ý, lọc cộng tác, TF-IDF, Cold-Start, MovieLens, FastAPI">
+    <meta name="author" content="Nhóm Đồ án Trí tuệ nhân tạo — Hoàng, Linh, Hùng">
+    <meta name="robots" content="index, follow">
+    <meta name="theme-color" content="#1d4ed8">
+    <link rel="canonical" id="canonicalLink" href="http://localhost:5500/">
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website">
+    <meta property="og:locale" content="vi_VN">
+    <meta property="og:site_name" content="Gợi ý KNN">
+    <meta property="og:title" content="Gợi ý Xem phim, Tài liệu &amp; Hàng mới bằng KNN">
+    <meta property="og:description"
+        content="Khám phá phim hay, tài liệu đúng chủ đề và sản phẩm mới phù hợp sở thích, kèm lý do rõ ràng cho từng gợi ý.">
+    <meta property="og:url" content="http://localhost:5500/">
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Gợi ý Xem phim, Tài liệu &amp; Hàng mới bằng KNN">
+    <meta name="twitter:description"
+        content="Hệ thống gợi ý phim, tài liệu và hàng mới dùng K-Nearest Neighbors kèm giải thích trực quan.">
+
+    <!-- Inline SVG Favicon -->
+    <link rel="icon" type="image/svg+xml"
+        href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d4ed8'/%3E%3Ccircle cx='32' cy='32' r='7' fill='%23ffffff'/%3E%3Ccircle cx='16' cy='20' r='5' fill='%2393c5fd'/%3E%3Ccircle cx='49' cy='19' r='5' fill='%2393c5fd'/%3E%3Ccircle cx='18' cy='46' r='5' fill='%2393c5fd'/%3E%3Ccircle cx='47' cy='45' r='5' fill='%2393c5fd'/%3E%3Cpath d='M20 23L27 28M44 22L37 28M22 43L27 36M43 42L37 36' stroke='%23bfdbfe' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+
+    <!-- Performance Preconnects -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+
+    <!-- Fonts -->
+    <link
+        href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap"
+        rel="stylesheet">
+
+    <!-- Official Flaticon UIcons -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@flaticon/flaticon-uicons@3.0.0/css/regular/rounded.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@flaticon/flaticon-uicons@3.0.0/css/solid/rounded.css">
+
+    <link rel="stylesheet" href="style.css">
+
+    <!-- Structured Data (JSON-LD) -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "name": "Gợi ý KNN — Xem phim, Tài liệu và Hàng mới",
+      "description": "Ứng dụng gợi ý xem phim MovieLens, tài liệu học tập và sản phẩm mới bằng thuật toán K-Nearest Neighbors (KNN) kèm lý do giải thích minh bạch.",
+      "applicationCategory": "EducationalApplication",
+      "operatingSystem": "Web Browser",
+      "inLanguage": "vi",
+      "url": "http://localhost:5500/",
+      "creator": {
+        "@type": "Organization",
+        "name": "Nhóm Đồ án Trí tuệ nhân tạo — Hoàng, Linh, Hùng"
+      }
+    }
+    </script>
 </head>
+
 <body>
 
-    <!-- Header & Navigation -->
-    <header class="app-header">
-        <div class="header-container">
-            <div class="logo-area">
-                <div class="logo-icon">✨</div>
-                <div>
-                    <h1 class="logo-title">KNN Recommender System</h1>
-                </div>
-            </div>
+    <a href="#mainContent" class="skip-link">Chuyển tới nội dung chính</a>
 
-            <!-- Backend Connection Status -->
-            <div class="status-badge" id="backendStatusBadge">
-                <span class="status-dot" id="statusDot"></span>
-                <span id="statusText">Đang kiểm tra kết nối API...</span>
+    <!-- Compact Single-Tier Sticky Header -->
+    <header class="app-header">
+        <div class="container header-inner">
+            <a href="#movie" class="brand-link" aria-label="Gợi ý KNN — Trang chủ">
+                <span class="brand-mark" aria-hidden="true">
+                    <i class="fi fi-rr-chart-network"></i>
+                </span>
+                <span class="brand-title">Gợi ý KNN</span>
+            </a>
+
+            <!-- Domain Tabs Centered in Header -->
+            <nav class="tabs-nav" role="tablist" aria-label="Chọn danh mục gợi ý">
+                <button type="button" id="tab-movie" class="tab-btn active" data-tab="movie" role="tab"
+                    aria-selected="true" aria-controls="recommendationsPanel" tabindex="0">
+                    <i class="fi fi-rr-clapperboard-play" aria-hidden="true"></i>
+                    <span>Xem phim</span>
+                </button>
+                <button type="button" id="tab-document" class="tab-btn" data-tab="document" role="tab"
+                    aria-selected="false" aria-controls="recommendationsPanel" tabindex="-1">
+                    <i class="fi fi-rr-document" aria-hidden="true"></i>
+                    <span>Tài liệu</span>
+                </button>
+                <button type="button" id="tab-newitem" class="tab-btn" data-tab="newitem" role="tab"
+                    aria-selected="false" aria-controls="recommendationsPanel" tabindex="-1">
+                    <i class="fi fi-rr-shopping-bag" aria-hidden="true"></i>
+                    <span>Hàng mới</span>
+                </button>
+            </nav>
+
+            <!-- Compact Utilities -->
+            <div class="header-actions">
+                <button type="button" id="btnOpenMetrics" class="icon-pill-btn"
+                    title="Xem thống kê tốc độ &amp; độ chính xác" aria-label="Xem thống kê hệ thống">
+                    <i class="fi fi-rr-stats" aria-hidden="true"></i>
+                    <span>Thống kê</span>
+                </button>
+
+                <a id="swaggerLink" class="icon-pill-btn hidden" href="http://localhost:8000/docs" target="_blank"
+                    rel="noopener noreferrer" title="Mở tài liệu API" aria-label="Mở tài liệu API">
+                    <i class="fi fi-rr-link-alt" aria-hidden="true"></i>
+                    <span>API</span>
+                </a>
+
+                <span class="status-pill checking" id="backendStatusBadge" role="status" aria-live="polite"
+                    title="Trạng thái kết nối máy chủ">
+                    <i class="fi fi-rr-wifi" id="statusIcon" aria-hidden="true"></i>
+                    <span id="statusText">Kết nối...</span>
+                </span>
             </div>
         </div>
-
-        <!-- Tab Switching Navigation -->
-        <!-- role/aria-selected: nếu không khai báo, trình đọc màn hình chỉ
-             thấy ba nút rời rạc và không biết nút nào đang được chọn. -->
-        <nav class="tabs-nav" role="tablist" aria-label="Ba bài toán gợi ý">
-            <button class="tab-btn active" data-tab="movie" role="tab" aria-selected="true">
-                <span class="tab-icon">🎬</span>
-                <span class="tab-text">Gợi ý Phim (MovieLens CF)</span>
-            </button>
-            <button class="tab-btn" data-tab="document" role="tab" aria-selected="false">
-                <span class="tab-icon">📄</span>
-                <span class="tab-text">Gợi ý Tài liệu (Hybrid KNN)</span>
-            </button>
-            <button class="tab-btn" data-tab="newitem" role="tab" aria-selected="false">
-                <span class="tab-icon">🛍️</span>
-                <span class="tab-text">Gợi ý Hàng mới (Cold-Start Hybrid)</span>
-            </button>
-        </nav>
     </header>
 
-    <!-- Main Content Container -->
-    <main class="main-container">
+    <!-- Main Content -->
+    <main id="mainContent" class="main-container">
+        <div class="container">
 
-        <!-- Control Bar -->
-        <section class="control-panel">
-            <div class="control-row">
-                <!-- User Selector -->
-                <div class="control-group">
-                    <label for="userSelect" id="userSelectLabel">Chọn Người dùng:</label>
-                    <div class="select-wrapper">
-                        <select id="userSelect" class="custom-select">
-                            <!-- Populated dynamically by JS -->
-                        </select>
+            <!-- Slim Dismissible Alert (only visible on Offline Demo or API Error) -->
+            <div id="noticeBanner" class="notice-banner hidden" role="status" aria-live="polite"></div>
+
+            <!-- Compact Control Bar -->
+            <section class="control-panel" aria-label="Tùy chọn gợi ý">
+                <div class="control-grid">
+                    <div class="control-group">
+                        <label for="userSelect" class="control-label">
+                            <i class="fi fi-rr-user" aria-hidden="true"></i>
+                            <span id="userSelectLabel">Người xem</span>
+                        </label>
+                        <div class="select-shell">
+                            <select id="userSelect" class="custom-select" aria-describedby="userContextBanner"></select>
+                            <i class="fi fi-rr-angle-small-down select-chevron" aria-hidden="true"></i>
+                        </div>
+                    </div>
+
+                    <div class="control-group">
+                        <label for="metricSelect" class="control-label">
+                            <i class="fi fi-rr-settings-sliders" aria-hidden="true"></i>
+                            <span>Cách gợi ý</span>
+                        </label>
+                        <div class="select-shell">
+                            <select id="metricSelect" class="custom-select">
+                                <option value="item_based">Theo phim đã thích</option>
+                                <option value="user_based">Theo người cùng gu</option>
+                            </select>
+                            <i class="fi fi-rr-angle-small-down select-chevron" aria-hidden="true"></i>
+                        </div>
+                    </div>
+
+                    <div class="control-group">
+                        <label for="topNSlider" class="control-label control-label-between">
+                            <span class="control-label-text">
+                                <i class="fi fi-rr-list-check" aria-hidden="true"></i>
+                                <span>Số lượng</span>
+                            </span>
+                            <output for="topNSlider" id="topNValue" class="badge-value">6</output>
+                        </label>
+                        <div class="range-shell">
+                            <input type="range" id="topNSlider" min="2" max="12" value="6" step="1" class="custom-range"
+                                aria-label="Số kết quả hiển thị">
+                        </div>
+                    </div>
+
+                    <div class="control-group control-group-action">
+                        <button type="button" id="btnFetchRecs" class="btn-primary">
+                            <i class="fi fi-rr-refresh btn-icon" aria-hidden="true"></i>
+                            <span>Xem gợi ý</span>
+                        </button>
                     </div>
                 </div>
 
-                <!-- Top-N Control -->
-                <div class="control-group">
-                    <label for="topNSlider">Số kết quả Top-N: <span id="topNValue" class="badge-value">6</span></label>
-                    <input type="range" id="topNSlider" min="2" max="12" value="6" step="1" class="custom-range">
-                </div>
+                <!-- Slim 1-Row History Strip -->
+                <div class="history-strip" id="userContextBanner" aria-live="polite"></div>
+            </section>
 
-                <!-- Metric / Method Selector -->
-                <div class="control-group">
-                    <label for="metricSelect">Phương pháp / Độ đo:</label>
-                    <div class="select-wrapper">
-                        <!-- Danh sách thật do app.js dựng lại theo tab, lấy từ
-                             GET / (trường "algorithms") của server. Hai mục dưới
-                             đây chỉ là nội dung tạm cho lần vẽ đầu tiên, và phải
-                             đúng bộ của tab Phim vì đó là tab mở sẵn. -->
-                        <select id="metricSelect" class="custom-select">
-                            <option value="item_based">Item-based KNN · Adjusted Cosine (mặc định)</option>
-                            <option value="user_based">User-based KNN · Pearson Correlation</option>
-                        </select>
+            <!-- Results Section (Single Semantic H1 + Clean Cards Grid) -->
+            <section id="recommendationsPanel" class="results-section" role="tabpanel" aria-labelledby="tab-movie">
+                <div class="results-bar">
+                    <div class="results-heading">
+                        <h1 id="sectionTitle" class="section-title">Phim gợi ý cho bạn</h1>
+                        <p id="sectionDesc" class="section-desc">Dựa trên gu xem phim của bạn.</p>
+                    </div>
+                    <div class="results-meta" role="status" aria-live="polite">
+                        <span class="meta-chip" id="resultsCount">Đang tải...</span>
+                        <span class="meta-chip meta-mono hidden" id="resultsLatency"></span>
                     </div>
                 </div>
 
-                <!-- Action Button -->
-                <div class="control-group action-group">
-                    <button id="btnFetchRecs" class="btn-primary">
-                        <span class="btn-icon">⚡</span>
-                        <span>Lấy Gợi Ý Ngay</span>
+                <!-- Cards Grid -->
+                <div class="cards-grid" id="recommendationsGrid" aria-busy="false"></div>
+
+                <!-- Empty State -->
+                <div id="emptyState" class="empty-state hidden">
+                    <span class="empty-icon-wrap" aria-hidden="true">
+                        <i class="fi fi-rr-search"></i>
+                    </span>
+                    <h2 class="empty-title">Chưa có gợi ý phù hợp</h2>
+                    <p class="empty-desc">Hãy chọn người dùng khác hoặc đổi cách gợi ý.</p>
+                    <button type="button" id="btnResetEmpty" class="btn-secondary">
+                        <i class="fi fi-rr-refresh" aria-hidden="true"></i>
+                        <span>Thử lại</span>
                     </button>
                 </div>
-            </div>
+            </section>
 
-            <!-- Profile / Current History Info -->
-            <div class="user-context-banner" id="userContextBanner">
-                <!-- Filled dynamically -->
-            </div>
-        </section>
+            <noscript>
+                <div class="notice-banner warn">
+                    <span class="notice-body">
+                        <i class="fi fi-rr-triangle-warning notice-icon" aria-hidden="true"></i>
+                        <span>Vui lòng bật JavaScript để sử dụng hệ thống gợi ý phim, tài liệu và hàng mới.</span>
+                    </span>
+                </div>
+            </noscript>
 
-        <!-- Notification Banner -->
-        <!-- role/aria-live: thông báo được chèn bằng JS sau khi trang đã vẽ xong
-             nên trình đọc màn hình sẽ bỏ qua nếu không khai báo vùng sống. -->
-        <div id="noticeBanner" class="notice-banner hidden" role="status" aria-live="polite"></div>
-
-        <!-- Section Header -->
-        <div class="section-title-bar">
-            <div>
-                <h2 id="sectionTitle" class="section-title">Danh sách Phim gợi ý cho bạn</h2>
-                <p id="sectionDesc" class="section-desc">Dự đoán điểm yêu thích dựa trên lịch sử đánh giá của những người xem có gu tương tự.</p>
-            </div>
-            <!-- role="status": mỗi lần danh sách đổi, trình đọc màn hình đọc
-                 đúng một dòng tóm tắt này thay vì toàn bộ sáu thẻ gợi ý. -->
-            <div class="results-count" id="resultsCount" role="status" aria-live="polite">Chưa có kết quả</div>
         </div>
-
-        <!-- Loading Spinner -->
-        <div id="loadingSpinner" class="spinner-container hidden">
-            <div class="spinner"></div>
-            <p>Đang tính toán ma trận tương đồng KNN...</p>
-        </div>
-
-        <!-- Recommendations Grid -->
-        <div class="cards-grid" id="recommendationsGrid" role="region" aria-labelledby="sectionTitle">
-            <!-- Cards will be injected by JavaScript -->
-        </div>
-
-        <!-- Empty State -->
-        <div id="emptyState" class="empty-state hidden">
-            <div class="empty-icon">🔍</div>
-            <h3>Không tìm thấy dữ liệu gợi ý</h3>
-            <p>Vui lòng thử chọn người dùng khác hoặc điều chỉnh các tham số lọc.</p>
-        </div>
-
     </main>
 
-    <!-- Footer -->
+    <!-- Detail Modal -->
+    <div id="detailModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+        <div class="modal-backdrop" id="modalBackdrop"></div>
+        <div class="modal-dialog" role="document">
+            <div class="modal-header">
+                <div class="modal-title-group">
+                    <span class="modal-icon-wrap" aria-hidden="true">
+                        <i class="fi fi-rr-layers" id="modalIcon"></i>
+                    </span>
+                    <div>
+                        <h2 id="modalTitle" class="modal-title">Chi tiết</h2>
+                        <p id="modalSubtitle" class="modal-subtitle"></p>
+                    </div>
+                </div>
+                <button type="button" id="btnCloseModal" class="icon-close-btn" aria-label="Đóng">
+                    <i class="fi fi-rr-cross-small" aria-hidden="true"></i>
+                </button>
+            </div>
+            <div class="modal-body" id="modalBody"></div>
+        </div>
+    </div>
+
+    <!-- Toasts -->
+    <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+    <!-- Minimal Footer -->
     <footer class="app-footer">
-        <div class="footer-container">
-            <p>© 2026 Nhóm Đồ án Trí tuệ nhân tạo · <strong>Linh</strong> (Client & Tiền xử lý) · <strong>Hoàng</strong> (Nhân KNN & Server) · <strong>Hùng</strong> (Đánh giá & Dữ liệu)</p>
-            <p class="footer-sub">Thiết kế theo chuẩn giải thích được (Explainable AI) · Thuật toán K-Nearest Neighbors</p>
+        <div class="container footer-inner">
+            <span>© 2026 Hệ thống Gợi ý</span>
         </div>
     </footer>
 
-    <!-- Scripts -->
-    <script src="app.js"></script>
+    <script src="app.js" defer></script>
 </body>
-</html>
 
+</html>
