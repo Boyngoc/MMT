@@ -436,8 +436,8 @@ async function onTabChanged() {
         el.sectionDesc.textContent = "Dự đoán rating bằng thuật toán KNN Lọc cộng tác (Collaborative Filtering).";
         el.userSelectLabel.textContent = "Chọn Người xem phim:";
     } else if (state.currentTab === "document") {
-        el.sectionTitle.textContent = "📄 Danh sách Tài liệu gợi ý tải về (TF-IDF + Cosine)";
-        el.sectionDesc.textContent = "Gợi ý tài liệu học tập từ phản hồi tiềm ẩn (Implicit Feedback) và phân tích ngữ nghĩa LSA.";
+        el.sectionTitle.textContent = "📄 Danh sách Tài liệu gợi ý tải về (Hybrid KNN)";
+        el.sectionDesc.textContent = "Gợi ý từ phản hồi tiềm ẩn (Implicit Feedback): trộn tín hiệu đồng tải của người dùng với tương đồng nội dung TF-IDF/LSA.";
         el.userSelectLabel.textContent = "Chọn Sinh viên / Bạn đọc:";
     } else if (state.currentTab === "newitem") {
         el.sectionTitle.textContent = "🛍️ Gợi ý Hàng mới ra mắt (Cold-Start Hybrid)";

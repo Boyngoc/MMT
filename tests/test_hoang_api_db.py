@@ -225,12 +225,36 @@ class TestApiEndpoints(unittest.TestCase):
     def test_unknown_domain_rejected(self) -> None:
         self.assertEqual(self.client.get("/recommend/phim?user_id=1").status_code, 422)
 
-    def test_unknown_user_returns_404_not_500(self) -> None:
-        """Người dùng không có trong dữ liệu: lỗi phải rõ ràng, không phải 500."""
+    def test_unknown_user_falls_back_to_most_popular(self) -> None:
+        """
+        Người dùng mới: phải nhận được gợi ý theo độ phổ biến, không phải 404.
+
+        Đây là lối xử lý cold-start người dùng mới nêu ở mục 1.3.5. Phản hồi
+        bắt buộc phải tự khai là đã lùi về Most-Popular, nếu không thì nhật ký
+        độ trễ sẽ ghi nhầm thành KNN.
+        """
         self._skip_unless("movie")
         r = self.client.get("/recommend/movie?user_id=999999&n=3")
-        self.assertEqual(r.status_code, 404)
-        self.assertIn("999999", r.json()["detail"])
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertTrue(body["cold_start_user"])
+        self.assertEqual(body["algo"], "most_popular")
+        self.assertEqual(len(body["recommendations"]), 3)
+        self.assertTrue(all(c["reason"] for c in body["recommendations"]))
+        # Phổ biến nhất phải đứng đầu: số lượt chấm giảm dần.
+        self.assertIn("lượt chấm", body["recommendations"][0]["reason"])
+
+    def test_unknown_user_popular_list_is_really_sorted(self) -> None:
+        """Danh sách lùi phải xếp theo số lượt chấm thật, không phải thứ tự file."""
+        self._skip_unless("movie")
+        import re
+
+        body = self.client.get("/recommend/movie?user_id=999999&n=8").json()
+        counts = [
+            int(re.search(r"\(([\d.,]+) lượt chấm", c["reason"]).group(1).replace(".", "").replace(",", ""))
+            for c in body["recommendations"]
+        ]
+        self.assertEqual(counts, sorted(counts, reverse=True), counts)
 
     def test_n_out_of_range_rejected(self) -> None:
         self.assertEqual(self.client.get("/recommend/movie?user_id=1&n=0").status_code, 422)
@@ -264,19 +288,21 @@ class TestApiEndpoints(unittest.TestCase):
 
     def test_endpoint4_post_download_affects_recommendations(self) -> None:
         """
-        Vòng phản hồi end-to-end: người dùng mới chưa có lịch sử -> 404;
-        sau khi ghi một lượt bookmark -> gợi ý được ngay.
+        Vòng phản hồi end-to-end: người dùng mới chưa có lịch sử -> gợi ý
+        theo độ phổ biến; sau khi ghi một lượt bookmark -> gợi ý cá nhân hóa
+        ngay, và cờ cold_start_user phải tắt.
         """
         self._skip_unless("document")
         uid = "900001"
-        self.assertEqual(
-            self.client.get(f"/recommend/document?user_id={uid}&n=2").status_code, 404
-        )
+        before = self.client.get(f"/recommend/document?user_id={uid}&n=2")
+        self.assertEqual(before.status_code, 200)
+        self.assertTrue(before.json()["cold_start_user"])
         r = self.client.post("/download", json={"user_id": uid, "item_id": 14,
                                                 "action": "bookmark"})
         self.assertEqual(r.status_code, 201)
         after = self.client.get(f"/recommend/document?user_id={uid}&n=2")
         self.assertEqual(after.status_code, 200)
+        self.assertFalse(after.json()["cold_start_user"])
         recs = after.json()["recommendations"]
         self.assertEqual(len(recs), 2)
         # lý do phải trích đúng tài liệu vừa bookmark

@@ -125,11 +125,16 @@ def ve_kien_truc() -> Path:
           "similarity.py · knn_core.py"],
          fill=BOX_ENGINE, title_size=10.5)
 
-    _box(ax, 0.485, 0.13, 0.46, 0.27, "Cơ sở dữ liệu SQLite (src/db.py)",
-         ["users · movies · ratings",
-          "documents · products · interactions",
+    # Tên bảng phải ghi ĐÚNG như docs/schema.sql (8 bảng), vì Hình ERD ở mục
+    # 2.1.3 và Bảng danh sách bảng cùng dùng đúng những tên đó. Bản vẽ cũ ghi
+    # "ratings" và "interactions" — hai tên không tồn tại trong lược đồ — nên
+    # người đọc đối chiếu hai hình sẽ thấy hai lược đồ khác nhau.
+    _box(ax, 0.485, 0.13, 0.46, 0.27, "Cơ sở dữ liệu SQLite — 8 bảng (src/db.py)",
+         ["users · movies · movie_ratings",
+          "products · product_interactions",
+          "documents · document_interactions",
           "recommendation_logs"],
-         fill=BOX_DB, title_size=10.5)
+         fill=BOX_DB, title_size=10.5, body_size=8.6)
 
     _arrow(ax, (0.715, 0.55), (0.715, 0.405), "")
     ax.text(0.728, 0.477, "đọc lịch sử · ghi nhật ký", ha="left", va="center",

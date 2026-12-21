@@ -427,3 +427,511 @@ def dung_muc_244(doc) -> None:
 
     for doan in MUC_244_SAU_CONG_THUC:
         add_body(doc, doan)
+
+
+# ==========================================================================
+# 3c) Sua cac diem MAU THUAN giua hai muc cua chinh quyen bao cao
+# ==========================================================================
+# Khac hai nhom tren: day khong phai van phong, cung khong phai mot cau don
+# le sai so voi ma nguon, ma la HAI CHO TRONG QUYEN NOI NGUOC NHAU. Nguoi
+# doc doi chieu hai muc se thay he thong duoc mo ta thanh hai he khac nhau.
+#
+# Can cu cho tung cap, doi chieu truc tiep ma nguon:
+#
+# a) So chieu TruncatedSVD. api/main.py dong 203 nap mo hinh tai lieu voi
+#    n_components=50, va ALGO_CHOICES ghi "TF-IDF + TruncatedSVD(50) +
+#    Cosine (mac dinh)". Mac dinh cua lop DocumentRecommender
+#    (src/rec_document.py dong 81) cung la 50. Nhung muc 1.3.5c viet
+#    "100-200 chieu" con muc 2.6.6 ket luan do tre "sau khi giam ve 100
+#    chieu" — con so 100 do lay tu
+#    experiments/results/experiment_results.json, khoa
+#    "TF-IDF + SVD(100) KNN", tuc la MOT BIEN THE DOI CHUNG chu khong phai
+#    cau hinh van hanh. Khong sua duoc so do thanh 50 (phai chay lai toan bo
+#    thuc nghiem), nen cach dung la noi ro no la bien the doi chung.
+#
+# b) Trich dan [10]. [10] la Cover & Hart 1967 — bai bao goc ve Nearest
+#    Neighbor, khong he noi toi HNSW/FAISS/LSH (deu ra doi sau 2010). Chuyen
+#    [10] len muc 1.2.1 la cho gioi thieu y tuong KNN, va bo sung hai nguon
+#    ANN that lam [15], [16]. Tien the: [14] (Pazzani & Billsus) trong danh
+#    muc ma khong doan nao trich — gan vao muc 1.3.2 dung chu de cua no.
+#
+# c) Thang trong so phan hoi ngam. Buoc 1h2 da sua muc 2.4.1 cho dung ma
+#    nguon, nhung cau moi van de nguoi doc hieu la server va thuc nghiem
+#    dung y het nhau, trong khi experiments/run_experiments.py dong 644 con
+#    cong them np.log1p(). Noi tach bach: cung mot thang {1, 2, 3}, thuc
+#    nghiem co them buoc lam muot.
+SUA_MAU_THUAN: list[tuple[str, str]] = [
+    # --- muc 2.1.2: cau dan vao bang endpoint ---------------------------
+    ("Giao tiếp giữa client và server qua REST API trả về dữ liệu dạng "
+     "JSON. Các endpoint chính:",
+     "Giao tiếp giữa client và server qua REST API trả về dữ liệu dạng "
+     "JSON. Bảng dưới đây liệt kê toàn bộ endpoint theo đúng khai báo trong "
+     "api/main.py: năm endpoint đầu là thiết kế chính của hệ thống, endpoint "
+     "hàng mới phục vụ riêng bài toán cold-start, ba endpoint theo tab phục "
+     "vụ trực tiếp giao diện web, và nhóm endpoint trạng thái để client dò "
+     "xem server có sống hay không. Sáu endpoint đầu đều có thêm một bản sao "
+     "dưới tiền tố /api (ví dụ /rating và /api/rating); phần diễn giải ở các "
+     "mục sau viết ở dạng không có tiền tố."),
+
+    # --- muc 1.2.1: dua [10] ve dung cho gioi thieu KNN ------------------
+    ("Ý tưởng cốt lõi của KNN dựa trên tiên đề hình học:",
+     "Ý tưởng cốt lõi của KNN — được Cover và Hart hình thức hóa từ năm "
+     "1967 [10] — dựa trên tiên đề hình học:"),
+
+    # --- muc 1.3.2: gan [14] vao dung chu de cua no ----------------------
+    ("tương tự các vật phẩm người dùng từng thích trong quá khứ. Thông tin "
+     "văn bản",
+     "tương tự các vật phẩm người dùng từng thích trong quá khứ [14]. Thông "
+     "tin văn bản"),
+
+    # --- muc 1.3.5c: do phuc tap KNN khong phai noi dung cua [10] --------
+    ("đối với Item-based KNN [8], [10].",
+     "đối với Item-based KNN [2], [8]."),
+
+    # --- muc 1.3.5c: so chieu SVD + nguon that cho ANN -------------------
+    ("giảm chiều đặc trưng TF-IDF bằng TruncatedSVD (về 100–200 chiều) đối "
+     "với module tài liệu",
+     "giảm chiều đặc trưng TF-IDF bằng TruncatedSVD (hệ thống đặt mặc định "
+     "50 chiều, xem mục 2.4.3) đối với module tài liệu"),
+    ("ANN như HNSW, FAISS, LSH) để đạt độ phức tạp truy vấn gần O(log N) "
+     "[10].",
+     "ANN như HNSW [15], FAISS [16], LSH) để đạt độ phức tạp truy vấn gần "
+     "O(log N)."),
+
+    # --- muc 2.4.1: tach bach thang cua server va cua thuc nghiem --------
+    ("được ghi sẵn ở cột weight của tập dữ liệu, và là thang duy nhất mà cả "
+     "server lẫn phần thực nghiệm sử dụng (mục 2.6.1); số lượt",
+     "được ghi sẵn ở cột weight của tập dữ liệu. Server dùng trực tiếp thang "
+     "này khi tính điểm quan tâm; phần thực nghiệm ở mục 2.6.1 vẫn dựa trên "
+     "đúng thang đó nhưng cộng thêm một bước làm mượt log(1 + weight) để thu "
+     "hẹp khoảng cách giữa ba mức. Số lượt"),
+
+    # --- muc 2.4.3 va 2.6.6: thong nhat so chieu SVD ---------------------
+    ("Thuật toán TruncatedSVD (LSA) được tích hợp để nén ma trận đặc trưng "
+     "về 50 chiều tiềm ẩn giàu thông tin nhất.",
+     "Thuật toán TruncatedSVD (LSA) được tích hợp để nén ma trận đặc trưng "
+     "về 50 chiều tiềm ẩn giàu thông tin nhất — đây là cấu hình vận hành mặc "
+     "định của hệ thống, khai báo ở src/rec_document.py và được api/main.py "
+     "nạp đúng như vậy; mốc 100 chiều chỉ là một biến thể đối chứng của phần "
+     "thực nghiệm (mục 2.6.6)."),
+    ("và module Tài liệu sau khi giảm về 100 chiều bằng TruncatedSVD (dựng "
+     "hết 81.1 ms) đạt độ trễ truy vấn chỉ 0.064 ms, sẵn sàng phục vụ đồng "
+     "thời nhiều kết nối FastAPI.",
+     "và module Tài liệu — số đo lấy trên biến thể đối chứng TruncatedSVD "
+     "100 chiều (dựng hết 81.1 ms) — đạt độ trễ truy vấn chỉ 0.064 ms, sẵn "
+     "sàng phục vụ đồng thời nhiều kết nối FastAPI. Cấu hình vận hành mặc "
+     "định của hệ thống còn nén mạnh hơn, chỉ 50 chiều (mục 2.4.3), nên độ "
+     "trễ thực tế không cao hơn con số vừa nêu."),
+]
+
+
+# ==========================================================================
+# 3d) Bang endpoint o muc 2.1.2 — viet lai cho khop api/main.py
+# ==========================================================================
+# Bang cu chi liet ke 5 endpoint va deu ghi kem tien to /api, trong khi phan
+# dien giai o muc 2.2.6 / 2.3.6 lai goi ten dang khong tien to va con nhac
+# toi hai endpoint khong co trong bang (/recommend/new-item va ba endpoint
+# theo tab). Lay dang KHONG tien to lam dang chinh vi do la dang client goi
+# that (client/app.js dong 584), roi noi ro o cau dan vao bang rang moi
+# endpoint deu co ban sao duoi /api.
+BANG_ENDPOINT_HEADER = ["Endpoint", "Chức năng", "Phương thức"]
+BANG_ENDPOINT_ROWS = [
+    ["/recommend/user/{user_id}",
+     "Gợi ý cá nhân hóa cho một người dùng (tham số domain, n, algo)", "GET"],
+    ["/recommend/item/{item_id}",
+     "Các mục tương tự một mục đang xem (tham số domain, n)", "GET"],
+    ["/rating", "Ghi nhận đánh giá tường minh (user, item, điểm)", "POST"],
+    ["/download", "Ghi nhận lượt tải — phản hồi tiềm ẩn", "POST"],
+    ["/metrics", "Trả về độ đo chất lượng và độ trễ hiện tại", "GET"],
+    ["/recommend/new-item",
+     "Tìm top-k khách hàng tiềm năng cho một mặt hàng mới", "GET"],
+    ["/recommend/{domain} — domain ∈ {movie, document, newitem}",
+     "Gợi ý top-N cho từng tab của giao diện web", "GET"],
+    ["/ · /health · /users",
+     "Trạng thái server và danh sách người dùng để client dò", "GET"],
+]
+
+
+# ==========================================================================
+# 3e) Hai tai lieu tham khao bo sung cho phan ANN (muc 1.3.5c)
+# ==========================================================================
+TAI_LIEU_BO_SUNG: list[str] = [
+    "[15] Y. A. Malkov and D. A. Yashunin, “Efficient and Robust Approximate "
+    "Nearest Neighbor Search Using Hierarchical Navigable Small World "
+    "Graphs,” IEEE Trans. Pattern Anal. Mach. Intell., vol. 42, no. 4, "
+    "pp. 824–836, Apr. 2020.",
+    "[16] J. Johnson, M. Douze, and H. Jégou, “Billion-Scale Similarity "
+    "Search with GPUs,” IEEE Trans. Big Data, vol. 7, no. 3, pp. 535–547, "
+    "Jul. 2021.",
+]
+
+
+# ==========================================================================
+# 3f) Muc 1.2.6 — thay vi du trung lap bang vi du phan lop Euclidean
+# ==========================================================================
+# Muc 1.2.6 va muc 1.3.3c dang la MOT vi du ke hai lan: deu la ma tran 5x5,
+# deu la User-based KNN, deu dung Pearson co khu trung binh, deu k = 2, chi
+# khac bo so (ra 1,97 sao va 4,97 sao). Doc lien hai muc thay thua han mot
+# trang ma khong them y nao.
+#
+# Giu vi du Pearson o 1.3.3c vi do moi la cho cua no (muc "Loc cong tac
+# User-based"), con 1.2.6 nam trong muc 1.2 "Thuat toan KNN" noi chung nen
+# viet lai thanh vi du PHAN LOP bang khoang cach Euclidean — dung dang
+# nguyen ban cua KNN, dung ma gia 6 buoc o muc 1.2.1, va minh hoa duoc hai
+# thu ma 1.3.3c khong minh hoa duoc: KNN co trong so 1/d^2 va anh huong cua
+# tham so k (muc 1.2.3).
+#
+# Bo so chon de k = 1 cho nhan KHAC k = 3: lang gieng gan nhat S6 thuoc
+# thieu so. Nho vay vi du noi duoc y "k = 1 qua khop". Moi con so trong
+# phan nay doi chieu bang src.similarity.euclidean:
+#
+#     d(Q,S1)=0,4301  d(Q,S2)=0,2500  d(Q,S3)=0,3041
+#     d(Q,S4)=0,3354  d(Q,S5)=0,4301  d(Q,S6)=0,2236
+VI_DU_126_TIEU_DE = ("1.2.6. Ví dụ tính toán thủ công: phân lớp KNN với "
+                     "khoảng cách Euclidean")
+
+BANG_VI_DU_126_CAPTION = ("Bảng 1.0. Sáu mẫu huấn luyện và khoảng cách "
+                          "Euclidean tới mặt hàng cần phân lớp Q")
+BANG_VI_DU_126_HEADER = ["Mẫu", "Giá (Min-Max)", "Điểm đánh giá",
+                         "Danh mục", "d(Q, Sᵢ)"]
+BANG_VI_DU_126_ROWS = [
+    ["S1", "0,80", "0,90", "Điện tử", "0,4301"],
+    ["S2", "0,75", "0,70", "Điện tử", "0,2500"],
+    ["S3", "0,60", "0,85", "Điện tử", "0,3041"],
+    ["S4", "0,25", "0,40", "Gia dụng", "0,3354"],
+    ["S5", "0,30", "0,20", "Gia dụng", "0,4301"],
+    ["S6", "0,45", "0,35", "Gia dụng", "0,2236"],
+]
+# Tong <= 16,5 cm (khung chu A4, le 2,5 / 2,0 cm).
+BANG_VI_DU_126_WIDTHS = [2.0, 3.6, 3.6, 3.3, 3.0]
+
+VI_DU_126: list[tuple[str, str]] = [
+    ("p",
+     "Ví dụ dưới đây chạy đúng sáu bước của mã giả ở mục 1.2.1 trên bài "
+     "toán phân lớp — dạng nguyên bản của KNN — với khoảng cách Euclidean. "
+     "Biến thể dự đoán điểm số bằng hệ số tương quan Pearson có khử trung "
+     "bình, tức dạng mà hệ gợi ý thực sự dùng, được tính tay đầy đủ ở mục "
+     "1.3.3c nên không nhắc lại ở đây."),
+    ("p",
+     "Xét sáu mặt hàng đã biết danh mục, mỗi mặt hàng mô tả bằng hai thuộc "
+     "tính số đã chuẩn hóa Min-Max về đoạn [0, 1] theo đúng bước tiền xử lý "
+     "ở mục 1.2.3: giá bán và điểm đánh giá trung bình. Cần xác định danh "
+     "mục cho một mặt hàng mới Q có vector đặc trưng (0,55; 0,55)."),
+    ("TABLE", ""),
+    ("p",
+     "Bước 1 — tính khoảng cách. Với hai thuộc tính, công thức Euclidean "
+     "rút gọn thành d(Q, Sᵢ) = căn bậc hai của [(q₁ − sᵢ₁)² + (q₂ − sᵢ₂)²]. "
+     "Lấy S6 làm ví dụ: d = căn của [(0,55 − 0,45)² + (0,55 − 0,35)²] = căn "
+     "của (0,01 + 0,04) = căn của 0,05 = 0,2236. Cột cuối của bảng trên là "
+     "kết quả của cả sáu phép tính, đối chiếu khớp với hàm euclidean trong "
+     "src/similarity.py."),
+    ("p",
+     "Bước 2 — sắp xếp tăng dần theo khoảng cách rồi lấy k = 3 mẫu đầu "
+     "tiên: S6 (0,2236 · Gia dụng), S2 (0,2500 · Điện tử) và S3 (0,3041 · "
+     "Điện tử)."),
+    ("p",
+     "Bước 3 — bỏ phiếu đa số. Trong ba láng giềng có hai phiếu Điện tử và "
+     "một phiếu Gia dụng, nên Q được gán nhãn Điện tử."),
+    ("p",
+     "Bước 4 — bỏ phiếu có trọng số nghịch đảo bình phương khoảng cách (mục "
+     "1.2.3), wᵢ = 1 / dᵢ². Trọng số của ba láng giềng lần lượt là 20,00 "
+     "(S6), 16,00 (S2) và 10,81 (S3). Cộng theo nhãn: Điện tử được 16,00 + "
+     "10,81 = 26,81 điểm, Gia dụng được 20,00 điểm. Kết luận vẫn là Điện "
+     "tử, nhưng khoảng cách giữa hai nhãn thu hẹp rõ rệt vì S6 tuy thuộc "
+     "phe thiểu số lại là mẫu gần Q nhất."),
+    ("p",
+     "Nhận xét. Ví dụ này cho thấy rất rõ vai trò của tham số k đã nêu ở "
+     "mục 1.2.3. Nếu chọn k = 1 thì chỉ còn S6 được xét và Q bị gán nhãn "
+     "Gia dụng — đúng kiểu quá khớp, mô hình nghe theo duy nhất một điểm dữ "
+     "liệu gần nhất. Tăng lên k = 3 hay k = 5 đều cho nhãn Điện tử, ổn định "
+     "hơn hẳn. Đây cũng là lý do đồ án không cố định k mà quét cả dải k = "
+     "1, 3, 5, …, 51 rồi chọn theo kết quả thực nghiệm (mục 2.6.5)."),
+]
+
+# Cau dan o 1.3.3c, de nguoi doc thay hai vi du bo sung nhau chu khong trung
+# nhau. Them vao SUA_MAU_THUAN nen chay lai nhieu lan van dung.
+#
+# CHU Y: cum CU khong duoc la chuoi con cua cum MOI, neu khong chay lai
+# script lan hai se chen them mot lan nua. Vi vay cau moi viet "O day xet
+# mot ma tran..." chu khong giu nguyen "Xet ma tran...".
+SUA_MAU_THUAN.append((
+    "Xét ma trận đánh giá thu nhỏ gồm 5 người dùng (U1–U5) và 5 bộ phim "
+    "(M1–M5) với thang điểm 1–5",
+    "Mục 1.2.6 đã chạy tay KNN ở dạng phân lớp nguyên bản; phần này chạy "
+    "tay đúng biến thể mà hệ gợi ý sử dụng — dự đoán điểm số có khử trung "
+    "bình. Ở đây xét một ma trận đánh giá thu nhỏ gồm 5 người dùng (U1–U5) "
+    "và 5 bộ phim (M1–M5), thang điểm 1–5",
+))
+
+
+# ==========================================================================
+# 3g) Bien tap lai van phong muc 1.1 - 1.2.5
+# ==========================================================================
+# Phan dau Chuong 1 viet dac chu: moi tieu muc gan nhu chi co mot doan dai,
+# ben trong la danh sach khai niem "(1)... (2)... (3)..." khong giai thich vi
+# sao. Tu muc 1.3 tro di thi nguoc lai — cau ngan, co so lieu that, co dan ve
+# ma nguon. Doc het quyen thay ro hai giong van khac nhau.
+#
+# Moi phan tu: (doan CU nguyen van, [cac doan MOI]). Mot doan cu co the tach
+# thanh nhieu doan moi — do chinh la viec can lam o day.
+#
+# Nguyen tac khi viet lai: khong them mot y nao khong kiem chung duoc. Moi
+# con so va moi ten tep nhac toi deu doi chieu ma nguon:
+#   * chin ham do trong src/similarity.py (sau cho vector dac, ba cho ma
+#     tran thua) — dung danh sach da liet ke o muc 2.1.5;
+#   * Min-Max va Z-score trong src/preprocess.py;
+#   * dai quet k = 1, 3, 5, ..., 51 (muc 2.6.5);
+#   * 100.836 luot danh gia, 400 tai lieu, 5.000 tu khoa TF-IDF, 50 chieu
+#     sau TruncatedSVD (muc 2.1.4 va 2.4.3).
+VAN_PHONG_C1: list[tuple[str, list[str]]] = [
+    # ---------------------------------------------------------------- 1.1.1
+    ("Trí tuệ nhân tạo (Artificial Intelligence - AI) là một ngành khoa học "
+     "máy tính liên ngành rộng lớn, tập trung vào việc nghiên cứu, thiết kế "
+     "và phát triển các hệ thống hoặc máy móc có khả năng mô phỏng các quá "
+     "trình nhận thức, suy luận, học hỏi, thích nghi và giải quyết vấn đề "
+     "tương tự như trí tuệ con người. Khái niệm này được đề xuất chính thức "
+     "lần đầu tiên vào năm 1956 tại Hội nghị Dartmouth bởi John McCarthy "
+     "cùng các nhà khoa học tiên phong như Marvin Minsky, Nathaniel "
+     "Rochester và Claude Shannon. Kể từ đó, AI đã trải qua nhiều giai đoạn "
+     "chuyển biến mạnh mẽ, từ các hệ thống chuyên gia dựa trên luật suy diễn "
+     "logic hình thức (Symbolic AI) sang các hệ thống định hướng dữ liệu "
+     "hiện đại có khả năng tự động học hỏi từ thông tin thực nghiệm quy mô "
+     "lớn.",
+     ["Trí tuệ nhân tạo (Artificial Intelligence – AI) là ngành khoa học máy "
+      "tính nghiên cứu cách làm cho máy thực hiện được những việc mà trước "
+      "đây phải có trí tuệ con người mới làm được: nhận thức, suy luận, học "
+      "hỏi, thích nghi và giải quyết vấn đề. Tên gọi này ra đời năm 1956 tại "
+      "Hội nghị Dartmouth, do John McCarthy đề xuất cùng Marvin Minsky, "
+      "Nathaniel Rochester và Claude Shannon.",
+      "Bảy mươi năm qua, trọng tâm của ngành đã dịch chuyển một lần rất rõ. "
+      "Giai đoạn đầu, tri thức do con người viết sẵn thành luật suy diễn "
+      "hình thức và máy chỉ chạy lại những luật đó (Symbolic AI). Giai đoạn "
+      "hiện nay thì ngược lại: con người cung cấp dữ liệu, máy tự rút ra quy "
+      "luật. Hệ gợi ý của đồ án thuộc hẳn về hướng thứ hai — không có dòng "
+      "mã nào quy định sẵn rằng người thích phim hành động thì phải được gợi "
+      "ý phim hành động; mọi quy luật đều rút ra từ 100.836 lượt đánh giá có "
+      "thật."]),
+
+    ("Để nắm bắt đúng bản chất kỹ thuật, cần phân biệt rõ ba khái niệm có "
+     "mối quan hệ thứ bậc chặt chẽ: Trí tuệ nhân tạo (AI), Học máy (Machine "
+     "Learning - ML) và Học sâu (Deep Learning - DL). Trí tuệ nhân tạo là "
+     "tập hợp bao quát nhất, đại diện cho mọi phương pháp cho phép máy tính "
+     "bắt chước hành vi thông minh. Học máy là tập con cốt lõi của AI, dựa "
+     "trên nguyên lý cung cấp dữ liệu mẫu để thuật toán tự động tìm ra các "
+     "quy luật tiềm ẩn mà không cần lập trình thủ công từng luật xử lý. Học "
+     "sâu lại là tập con chuyên sâu của học máy, ứng dụng kiến trúc mạng "
+     "nơ-ron nhân tạo nhiều tầng (Deep Neural Networks) để tự động trích "
+     "xuất các đặc trưng trừu tượng từ dữ liệu phi cấu trúc như hình ảnh, âm "
+     "thanh hay văn bản.",
+     ["Ba khái niệm hay bị dùng lẫn nhau là Trí tuệ nhân tạo, Học máy "
+      "(Machine Learning – ML) và Học sâu (Deep Learning – DL). Thực ra "
+      "chúng lồng vào nhau theo thứ bậc. AI là vòng ngoài cùng, gồm mọi cách "
+      "làm cho máy hành xử thông minh, kể cả hệ thống luật viết tay. Học máy "
+      "là vòng kế tiếp: thay vì viết luật, ta đưa dữ liệu mẫu để thuật toán "
+      "tự tìm quy luật. Học sâu là vòng trong cùng, dùng mạng nơ-ron nhiều "
+      "tầng để tự trích xuất đặc trưng từ dữ liệu phi cấu trúc như hình ảnh, "
+      "âm thanh hay văn bản.",
+      "KNN nằm ở vòng giữa — là học máy nhưng không phải học sâu. Khác biệt "
+      "đó quyết định tính chất mà đồ án cần: mạng nơ-ron nhiều tầng cho độ "
+      "chính xác cao nhưng không nói được vì sao, còn KNN thì mỗi kết quả "
+      "đều truy ngược được về một láng giềng cụ thể."]),
+
+    ("Các nhánh nghiên cứu chủ đạo của AI hiện đại bao gồm: (1) Xử lý ngôn "
+     "ngữ tự nhiên (NLP) phục vụ việc đọc hiểu và phân tích văn bản; (2) Thị "
+     "giác máy tính (Computer Vision) giúp máy trích xuất thông tin thị "
+     "giác; (3) Hệ chuyên gia và biểu diễn tri thức; (4) Khai phá dữ liệu và "
+     "Học máy; và (5) Hệ thống gợi ý (Recommender Systems) — nhánh ứng dụng "
+     "thực tiễn giải quyết trực tiếp thách thức 'quá tải thông tin' trên "
+     "không gian mạng.",
+     ["AI hiện đại có nhiều nhánh: xử lý ngôn ngữ tự nhiên lo việc đọc hiểu "
+      "và phân tích văn bản, thị giác máy tính lo việc trích xuất thông tin "
+      "từ ảnh, hệ chuyên gia lo việc biểu diễn tri thức, khai phá dữ liệu lo "
+      "việc tìm quy luật trong kho dữ liệu lớn, và hệ thống gợi ý "
+      "(recommender systems) lo bài toán quá tải thông tin. Đồ án này nằm ở "
+      "nhánh cuối.",
+      "Ranh giới giữa các nhánh không tách bạch như danh sách trên gợi ý. "
+      "Riêng module gợi ý tài liệu của đồ án đã phải mượn kỹ thuật biểu diễn "
+      "văn bản TF-IDF của xử lý ngôn ngữ tự nhiên để mô tả 400 tài liệu, "
+      "trước khi phần thuật toán gợi ý bắt đầu tìm láng giềng."]),
+
+    # ---------------------------------------------------------------- 1.1.2
+    ("Học máy (Machine Learning) được định nghĩa kinh điển bởi Tom Mitchell: "
+     "'Một chương trình máy tính được xem là học từ kinh nghiệm E đối với "
+     "một lớp tác vụ T và độ đo hiệu năng P, nếu hiệu năng của nó đối với "
+     "các tác vụ trong T, được đo bởi P, cải thiện dần theo kinh nghiệm E'. "
+     "Dựa trên cách thức tiếp nhận dữ liệu và phản hồi, học máy được chia "
+     "thành ba nhánh kinh điển: Học có giám sát (Supervised Learning với hai "
+     "bài toán Phân lớp và Hồi quy); Học không giám sát (Unsupervised "
+     "Learning với bài toán Gom cụm và Giảm chiều dữ liệu); và Học tăng "
+     "cường (Reinforcement Learning dựa trên tương tác tác tử - môi "
+     "trường).",
+     ["Định nghĩa kinh điển về học máy là của Tom Mitchell: 'Một chương "
+      "trình máy tính được xem là học từ kinh nghiệm E đối với một lớp tác "
+      "vụ T và độ đo hiệu năng P, nếu hiệu năng của nó đối với các tác vụ "
+      "trong T, được đo bởi P, cải thiện dần theo kinh nghiệm E'. Định nghĩa "
+      "này buộc người làm phải nói rõ cả ba thành phần. Với đồ án: T là dự "
+      "đoán mức độ quan tâm của một người dùng với một mục họ chưa xem, E là "
+      "lịch sử tương tác đã thu thập được, còn P là bộ độ đo RMSE, MAE, "
+      "Precision@10 và NDCG@10 trình bày ở mục 1.3.6.",
+      "Theo cách dữ liệu được cung cấp, học máy chia thành ba nhánh. Học có "
+      "giám sát (supervised learning) có sẵn đáp án đúng cho từng mẫu, gồm "
+      "bài toán phân lớp và bài toán hồi quy. Học không giám sát "
+      "(unsupervised learning) không có đáp án, gồm gom cụm và giảm chiều dữ "
+      "liệu. Học tăng cường (reinforcement learning) không có đáp án sẵn mà "
+      "học dần qua thưởng phạt khi tác tử tương tác với môi trường."]),
+
+    ("Vị trí của thuật toán K-Nearest Neighbors (KNN): KNN là một giải thuật "
+     "học máy có giám sát thuộc nhóm phi tham số (non-parametric) và học "
+     "lười biếng (lazy learning). KNN giải quyết cả hai bài toán: Phân lớp "
+     "(Majority Voting) và Hồi quy (dự đoán rating trong hệ gợi ý). Tính "
+     "trực quan, minh bạch và khả năng giải thích rõ ràng giúp KNN trở thành "
+     "giải thuật kinh điển và nền tảng trong cả nghiên cứu lẫn ứng dụng công "
+     "nghiệp.",
+     ["KNN thuộc nhánh học có giám sát, và trong nhánh đó nó thuộc nhóm phi "
+      "tham số (non-parametric) kiêm học lười (lazy learning): mô hình không "
+      "rút dữ liệu thành một bộ tham số gọn nhẹ mà giữ nguyên dữ liệu để tra "
+      "khi cần. KNN làm được cả hai bài toán của nhánh này — phân lớp bằng "
+      "bỏ phiếu đa số, và hồi quy bằng trung bình có trọng số, chính là cách "
+      "hệ gợi ý dự đoán điểm đánh giá.",
+      "Lý do KNN được chọn cho đề tài không phải vì nó chính xác nhất, mà vì "
+      "nó giải thích được. Với mỗi kết quả, hệ thống chỉ ra được đúng láng "
+      "giềng nào đã tạo ra kết quả đó và với trọng số bao nhiêu — yêu cầu "
+      "bắt buộc của đồ án, và là thứ các mô hình hộp đen không đáp ứng "
+      "được."]),
+
+    # ---------------------------------------------------------------- 1.2.1
+    ("Ý tưởng cốt lõi của KNN — được Cover và Hart hình thức hóa từ năm 1967 "
+     "[10] — dựa trên tiên đề hình học: các đối tượng có thuộc tính, đặc "
+     "điểm hoặc hành vi tương đồng sẽ nằm gần nhau trong không gian đặc "
+     "trưng. Thuật toán là một giải thuật 'học lười biếng' (Lazy Learning): "
+     "pha huấn luyện chỉ đơn giản là nạp dữ liệu vào bộ nhớ RAM (chi phí "
+     "tính toán O(1)). Ngược lại, toàn bộ chi phí tính toán nặng nhọc bị dồn "
+     "sang pha suy luận (Inference phase) khi hệ thống phải duyệt qua toàn "
+     "bộ tập dữ liệu để tính khoảng cách và chọn ra k láng giềng gần nhất "
+     "(chi phí O(n·d)).",
+     ["Ý tưởng cốt lõi của KNN — được Cover và Hart hình thức hóa từ năm "
+      "1967 [10] — dựa trên một tiên đề hình học đơn giản: những đối tượng "
+      "giống nhau về thuộc tính, đặc điểm hay hành vi thì nằm gần nhau trong "
+      "không gian đặc trưng. Muốn dự đoán cho một đối tượng mới, chỉ cần tìm "
+      "k đối tượng gần nó nhất rồi lấy kết quả của chúng.",
+      "Hệ quả là KNN gần như không có pha huấn luyện: 'học' chỉ là nạp dữ "
+      "liệu vào bộ nhớ, chi phí O(1). Toàn bộ chi phí dồn sang lúc trả lời, "
+      "khi phải duyệt cả tập dữ liệu để tính khoảng cách rồi chọn k mục gần "
+      "nhất, chi phí O(n·d). Tính chất này gọi là học lười (lazy learning).",
+      "Học lười định hình luôn kiến trúc phần mềm ở Chương 2. Muốn API trả "
+      "lời trong vài mili-giây thì không thể tính khoảng cách ngay trong "
+      "từng request, mà phải tính sẵn ma trận tương đồng một lần lúc server "
+      "khởi động rồi giữ trong bộ nhớ."]),
+
+    # ---------------------------------------------------------------- 1.2.2
+    ("Hiệu năng của KNN phụ thuộc căn bản vào việc lựa chọn hàm đo. Các độ "
+     "đo cốt lõi được nghiên cứu và cài đặt gồm: (1) Khoảng cách Euclidean "
+     "(chuẩn L2) đo đường chim bay ngắn nhất; (2) Khoảng cách Manhattan "
+     "(chuẩn L1) đo theo các trục tọa độ trực giao, bền vững hơn với nhiễu "
+     "ngoại lai; (3) Khoảng cách Minkowski dạng tổng quát chuẩn Lp; (4) Độ "
+     "tương đồng Cosine đo góc nghiêng giữa hai vector, chuẩn hóa theo độ "
+     "dài, lý tưởng cho dữ liệu văn bản TF-IDF; (5) Hệ số tương quan Pearson "
+     "tự động khử đi xu hướng thiên lệch trung bình của từng người dùng, là "
+     "xương sống của lọc cộng tác User-based; (6) Adjusted Cosine cho "
+     "Item-based CF; (7) Độ đo Jaccard cho dữ liệu tập hợp nhị phân.",
+     ["Hàm đo khoảng cách quyết định hiệu năng của KNN, vì chính nó định "
+      "nghĩa thế nào là 'gần'. Đồ án tự cài chín hàm đo trong "
+      "src/similarity.py, chia làm hai nhóm theo dạng dữ liệu.",
+      "Nhóm thứ nhất dành cho vector đặc trưng đặc, tức mọi chiều đều có giá "
+      "trị. Khoảng cách Euclidean (chuẩn L2) đo đường chim bay; Manhattan "
+      "(chuẩn L1) đo theo từng trục nên ít bị một chiều lệch lớn kéo đi; "
+      "Minkowski là dạng tổng quát của cả hai theo tham số p; độ tương đồng "
+      "Cosine đo góc giữa hai vector và bỏ qua độ dài, nên hợp với vector "
+      "TF-IDF nơi tài liệu dài ngắn rất khác nhau; Hamming và Jaccard dành "
+      "cho dữ liệu nhị phân và dữ liệu tập hợp.",
+      "Nhóm thứ hai dành cho ma trận đánh giá thưa, nơi phần lớn ô là trống "
+      "nên chỉ được tính trên những ô mà cả hai đối tượng cùng có dữ liệu: "
+      "Cosine có mặt nạ, hệ số tương quan Pearson — khử thiên lệch chấm điểm "
+      "của từng người nên là xương sống của lọc cộng tác User-based — và "
+      "Adjusted Cosine, bản khử thiên lệch tương ứng cho lọc cộng tác "
+      "Item-based."]),
+
+    # ---------------------------------------------------------------- 1.2.3
+    ("Tham số k kiểm soát sự cân bằng giữa Độ chệch (Bias) và Phương sai "
+     "(Variance). Chọn k quá nhỏ (k=1) dẫn đến hiện tượng Quá khớp "
+     "(Overfitting), mô hình nhạy cảm quá mức với nhiễu. Chọn k quá lớn dẫn "
+     "đến hiện tượng Chưa khớp (Underfitting) do dự đoán bị cào bằng về "
+     "trung bình toàn cục. Trong đồ án, k được xác định thông qua kiểm chuẩn "
+     "chéo thực nghiệm quét qua dải k = 1, 3, 5, ..., 51.",
+     ["Tham số k điều khiển cân bằng giữa độ chệch (bias) và phương sai "
+      "(variance). k quá nhỏ — cực đoan nhất là k = 1 — khiến dự đoán phụ "
+      "thuộc vào đúng một điểm dữ liệu nên bám sát cả nhiễu; đó là quá khớp "
+      "(overfitting), và mục 1.2.6 cho thấy hiện tượng này trên một ví dụ "
+      "tính tay cụ thể. k quá lớn thì ngược lại, kéo mọi dự đoán về gần "
+      "trung bình toàn cục và xóa mất đặc trưng riêng của từng đối tượng; đó "
+      "là chưa khớp (underfitting).",
+      "Không có giá trị k tốt cho mọi bộ dữ liệu, nên đồ án không chọn k "
+      "theo kinh nghiệm mà quét cả dải k = 1, 3, 5, …, 51 rồi đọc kết quả "
+      "thực nghiệm để chốt (mục 2.6.5)."]),
+
+    ("Thuật toán KNN có trọng số (Weighted KNN) khắc phục nhược điểm cào "
+     "bằng quyền biểu quyết bằng cách gán trọng số nghịch đảo khoảng cách "
+     "w_i = 1 / (d_i^2 + eps) hoặc w_i = sim(x_q, x_i). Đồng thời, chuẩn hóa "
+     "dữ liệu bằng Min-Max hoặc Z-Score là bước bắt buộc trong file "
+     "preprocess.py để ngăn chặn các thuộc tính có thang đo lớn áp đảo "
+     "khoảng cách.",
+     ["Ngay cả khi k đã hợp lý, cách bỏ phiếu mặc định vẫn còn một điểm yếu: "
+      "láng giềng gần nhất và láng giềng xa nhất trong tập k có quyền ngang "
+      "nhau. KNN có trọng số (weighted KNN) sửa điều đó bằng cách cho mỗi "
+      "láng giềng một trọng số nghịch đảo khoảng cách, w = 1 / (d² + eps), "
+      "hoặc lấy thẳng độ tương đồng làm trọng số, w = sim.",
+      "Một bước bắt buộc nữa là chuẩn hóa dữ liệu, cài trong "
+      "src/preprocess.py theo cả Min-Max lẫn Z-score. Không chuẩn hóa thì "
+      "một thuộc tính có thang đo lớn — chẳng hạn giá sản phẩm tính bằng "
+      "đồng — sẽ áp đảo mọi thuộc tính còn lại trong phép tính khoảng cách, "
+      "và kết quả KNN trên thực tế chỉ còn phản ánh đúng thuộc tính đó."]),
+
+    # ---------------------------------------------------------------- 1.2.4
+    ("Thuật toán Brute-Force có độ phức tạp truy vấn O(n·d + n log k) và bộ "
+     "nhớ ma trận tương đồng O(n^2), dễ gây quá tải khi dữ liệu lên tới hàng "
+     "triệu mẫu. Để khắc phục, các cấu trúc dữ liệu không gian phân cấp được "
+     "ứng dụng: KD-Tree (phân chia không gian bằng siêu phẳng trực giao), "
+     "Ball-Tree (phân hoạch siêu cầu lồng nhau), Locality-Sensitive Hashing "
+     "(LSH - băm xác suất đưa độ phức tạp về O(1)), và đồ thị HNSW "
+     "(Hierarchical Navigable Small World) — chuẩn mực của các cơ sở dữ liệu "
+     "vector hiện đại.",
+     ["Cách cài đặt trực tiếp (brute-force) có độ phức tạp truy vấn O(n·d + "
+      "n log k) và cần O(n²) bộ nhớ nếu lưu cả ma trận tương đồng. Ở quy mô "
+      "vài trăm đến vài nghìn mục như đồ án thì chi phí này không đáng kể; "
+      "lên tới hàng triệu mẫu thì không còn chạy nổi.",
+      "Hướng tăng tốc kinh điển là dùng cấu trúc dữ liệu không gian để khỏi "
+      "phải duyệt hết. KD-Tree chia không gian bằng các siêu phẳng trực "
+      "giao, Ball-Tree phân hoạch bằng các siêu cầu lồng nhau; cả hai cho "
+      "kết quả chính xác tuyệt đối nhưng mất dần tác dụng khi số chiều lớn. "
+      "Khi đó phải chấp nhận kết quả gần đúng: Locality-Sensitive Hashing "
+      "băm những điểm gần nhau vào cùng một ô, còn đồ thị HNSW (Hierarchical "
+      "Navigable Small World) duyệt theo nhiều tầng từ thô đến mịn và hiện "
+      "là chuẩn mực của các cơ sở dữ liệu vector.",
+      "Đồ án không dùng nhóm gần đúng này vì dữ liệu còn nhỏ và kết quả "
+      "chính xác tuyệt đối vẫn đạt độ trễ dưới một mili-giây; mục 1.3.5c bàn "
+      "lại chuyện này khi nói về khả năng mở rộng."]),
+
+    # ---------------------------------------------------------------- 1.2.5
+    ("Lời nguyền số chiều xảy ra khi số thuộc tính d tăng cao (như ma trận "
+     "TF-IDF với 5,000 từ khóa). Khi đó không gian trở nên cực kỳ thưa thớt "
+     "và khoảng cách giữa điểm xa nhất và gần nhất tiến dần về bằng nhau "
+     "(Distance Concentration). Để xử lý triệt để, đồ án tích hợp giải thuật "
+     "TruncatedSVD nén không gian 5,000 chiều từ khóa xuống 50 chiều ngữ "
+     "nghĩa tiềm ẩn LSA, vừa khử nhiễu vừa tối ưu hóa bộ nhớ và tốc độ.",
+     ["Ưu điểm lớn nhất của KNN là đơn giản và minh bạch. Không có pha huấn "
+      "luyện tốn kém, ngoài k và hàm đo thì không còn tham số mô hình nào "
+      "phải tinh chỉnh, thêm dữ liệu mới cũng không phải huấn luyện lại từ "
+      "đầu, và mỗi kết quả đều truy ngược được về những láng giềng cụ thể đã "
+      "tạo ra nó. Nhược điểm đi liền với đó là chi phí truy vấn tăng theo "
+      "kích thước dữ liệu, độ nhạy cảm với thuộc tính chưa chuẩn hóa, và yêu "
+      "cầu giữ toàn bộ dữ liệu trong bộ nhớ.",
+      "Nhược điểm khó xử lý nhất là lời nguyền số chiều (curse of "
+      "dimensionality). Khi số thuộc tính d tăng cao — ma trận TF-IDF của "
+      "module tài liệu có 5.000 từ khóa — không gian trở nên cực kỳ thưa và "
+      "khoảng cách từ điểm truy vấn tới mẫu gần nhất xấp xỉ bằng khoảng cách "
+      "tới mẫu xa nhất (distance concentration). Đến lúc đó, khái niệm láng "
+      "giềng gần mất hết ý nghĩa và KNN hỏng từ gốc.",
+      "Cách xử lý của đồ án là nén 5.000 chiều từ khóa xuống 50 chiều ngữ "
+      "nghĩa tiềm ẩn bằng TruncatedSVD (Latent Semantic Analysis), vừa khử "
+      "nhiễu vừa giảm bộ nhớ và thời gian truy vấn. Chi tiết ở mục 2.4.3."]),
+]

@@ -10,5 +10,5 @@ Hàng mới (Cold-Start),Content-KNN Hybrid (k=37),0.819765,0.602302,0.141026,0.
 Tài liệu (Implicit),Random Baseline,-,-,0.01,0.023857,0.018232,0.9975,0.871615
 Tài liệu (Implicit),Most-Popular Baseline,-,-,0.155143,0.379524,0.359653,0.0575,0.895718
 Tài liệu (Implicit),TF-IDF Cosine KNN,-,-,0.020286,0.045619,0.033598,0.8475,0.460447
-Tài liệu (Implicit),TF-IDF + SVD(100) KNN,-,-,0.020857,0.046952,0.032399,0.8475,0.470473
+Tài liệu (Implicit),TF-IDF + SVD(100) KNN,-,-,0.020857,0.046952,0.032116,0.8475,0.470473
 Tài liệu (Implicit),Implicit-CF + TF-IDF Hybrid KNN,-,-,0.157143,0.381667,0.36379,0.4775,0.854236

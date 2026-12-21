@@ -46,6 +46,7 @@ except ImportError:
 
 __all__ = [
     "DocumentRecommender",
+    "DocumentHybridRecommender",
     "create_sample_document_dataset",
     "IMPLICIT_WEIGHTS",
 ]
@@ -96,6 +97,12 @@ class DocumentRecommender:
 
         self.doc_map: Dict[str, Dict[str, Any]] = {}
         self.X_reduced: Optional[np.ndarray] = None
+
+        # Số liệu phổ biến thật, nạp qua set_popularity(). Trống nghĩa là chưa
+        # có dữ liệu tương tác -> _fallback_popular() sẽ nói đúng như vậy thay
+        # vì bịa ra "được tải nhiều nhất".
+        self.popularity_: Dict[str, Dict[str, float]] = {}
+        self.popular_order_: List[str] = []
 
     # ----------------------------------------------------------------------
     # Fit mô hình từ dữ liệu tài liệu
@@ -305,7 +312,108 @@ class DocumentRecommender:
 
         return results
 
+    # ----------------------------------------------------------------------
+    # Số liệu phổ biến — dùng cho người dùng chưa có lịch sử (cold-start user)
+    # ----------------------------------------------------------------------
+    def set_popularity(
+        self,
+        interactions: Any,
+        id_col: str = "doc_id",
+        user_col: str = "user_id",
+        weight_col: str = "weight",
+        action_col: str = "action_type",
+    ) -> "DocumentRecommender":
+        """
+        Nạp lịch sử tương tác để xếp hạng tài liệu theo mức phổ biến THẬT.
+
+        Content-based KNN không gợi ý được cho người dùng chưa tải tài liệu nào
+        (không có điểm tựa để đo tương đồng). Khi đó hệ thống lùi về gợi ý theo
+        độ phổ biến — nhưng muốn nói "được tải nhiều nhất" thì phải thực sự đếm,
+        nếu không thì đó là một câu nhãn sai dán lên danh sách lấy bừa.
+
+        Nhận DataFrame, danh sách dict, hoặc dict sẵn {doc_id: tổng trọng số}.
+        Xếp hạng theo tổng trọng số hành vi, hòa thì xét số người dùng riêng
+        biệt (tài liệu 10 người mỗi người tải 1 lần đáng tin hơn tài liệu 1
+        người tải 10 lần).
+        """
+        counts: Dict[str, Dict[str, Any]] = {}
+
+        def _bump(d_id: Any, weight: float, user: Any = None) -> None:
+            key = str(d_id)
+            rec = counts.setdefault(key, {"total_weight": 0.0, "n_events": 0.0, "_users": set()})
+            rec["total_weight"] += float(weight)
+            rec["n_events"] += 1.0
+            if user is not None:
+                rec["_users"].add(str(user))
+
+        if isinstance(interactions, dict):
+            for d_id, w in interactions.items():
+                _bump(d_id, w)
+        else:
+            rows: List[Dict[str, Any]]
+            if HAS_PANDAS and pd is not None and isinstance(interactions, pd.DataFrame):
+                rows = interactions.to_dict(orient="records")
+            else:
+                rows = list(interactions)
+            for row in rows:
+                if id_col not in row:
+                    continue
+                # Ưu tiên cột weight có sẵn trong dữ liệu; thiếu thì quy đổi từ
+                # tên hành vi theo IMPLICIT_WEIGHTS.
+                w = row.get(weight_col)
+                if w is None:
+                    w = IMPLICIT_WEIGHTS.get(str(row.get(action_col, "")).lower(), 1.0)
+                _bump(row[id_col], w, row.get(user_col))
+
+        self.popularity_ = {
+            d_id: {
+                "total_weight": rec["total_weight"],
+                "n_events": rec["n_events"],
+                "n_users": float(len(rec["_users"])) or rec["n_events"],
+            }
+            for d_id, rec in counts.items()
+        }
+        # Chỉ xếp hạng tài liệu thật sự có trong chỉ mục; thứ tự chốt sẵn một
+        # lần ở đây để mỗi request cold-start không phải sắp lại toàn danh mục.
+        known = [d for d in self.popularity_ if not self.doc_map or d in self.doc_map]
+        self.popular_order_ = sorted(
+            known,
+            key=lambda d: (
+                -self.popularity_[d]["total_weight"],
+                -self.popularity_[d]["n_users"],
+                d,
+            ),
+        )
+        return self
+
     def _fallback_popular(self, n: int) -> List[Dict[str, Any]]:
+        """Danh sách lùi khi người dùng chưa có tương tác nào."""
+        if self.popular_order_:
+            top_ids = self.popular_order_[:n]
+            max_w = max(self.popularity_[d]["total_weight"] for d in top_ids) or 1.0
+            out: List[Dict[str, Any]] = []
+            for d_id in top_ids:
+                item = self.doc_map.get(d_id, {"doc_id": d_id})
+                stat = self.popularity_[d_id]
+                out.append(
+                    {
+                        "doc_id": str(d_id),
+                        "title": item.get("title", f"Tài liệu #{d_id}"),
+                        "category": item.get("category", "General"),
+                        "score": round(float(stat["total_weight"] / max_w), 4),
+                        "similarity_to_key": 0.0,
+                        "reason": (
+                            f"Bạn chưa có lịch sử tải — đây là tài liệu phổ biến nhất hệ thống "
+                            f"({int(stat['n_users'])} người dùng, {int(stat['n_events'])} lượt tương tác)"
+                        ),
+                        "based_on_doc_id": None,
+                        "tags": item.get("tags", []),
+                    }
+                )
+            return out
+
+        # Chưa nạp số liệu tương tác: vẫn trả về danh mục để giao diện không
+        # trống, nhưng nói rõ đây không phải xếp hạng theo lượt tải.
         first_n = list(self.doc_map.values())[:n]
         return [
             {
@@ -313,13 +421,278 @@ class DocumentRecommender:
                 "title": item.get("title"),
                 "category": item.get("category", "General"),
                 "score": 1.0,
-                "similarity_to_key": 1.0,
-                "reason": "Tài liệu tiêu biểu được nhiều sinh viên tải về nhất",
+                "similarity_to_key": 0.0,
+                "reason": "Tài liệu tiêu biểu trong danh mục (chưa có số liệu lượt tải để xếp hạng)",
                 "based_on_doc_id": None,
                 "tags": item.get("tags", []),
             }
             for item in first_n
         ]
+
+
+
+
+# ==========================================================================
+# 1b. Lớp gợi ý tài liệu lai (Implicit-CF + TF-IDF Hybrid)
+# ==========================================================================
+class DocumentHybridRecommender:
+    """
+    Gợi ý tài liệu bằng cách TRỘN hai nguồn tương đồng:
+
+      1. Implicit Item-CF — hai tài liệu giống nhau nếu CÙNG MỘT NHÓM NGƯỜI
+         hay tải cả hai. Không đọc nội dung, chỉ nhìn hành vi đồng tải.
+      2. Content TF-IDF/SVD — hai tài liệu giống nhau nếu NỘI DUNG giống nhau.
+
+    Vì sao cần trộn (kết quả thực nghiệm của nhóm, bảng 2):
+
+        TF-IDF Cosine KNN thuần   Precision@10 = 0.0203
+        TF-IDF + SVD(100) KNN     Precision@10 = 0.0209
+        Most-Popular (baseline)   Precision@10 = 0.1551   <-- content thua xa
+        Implicit-CF + TF-IDF lai  Precision@10 = 0.1571   <-- chỉ bản lai vượt
+
+    Nguyên nhân content thuần thua: kho tài liệu sinh mô phỏng nên các tài
+    liệu trong cùng một chủ đề gần như trùng nhau về từ vựng. TF-IDF phân biệt
+    được CHỦ ĐỀ nhưng không phân biệt được tài liệu nào trong chủ đề đó đáng
+    gợi ý hơn. Tín hiệu đồng tải bù đúng chỗ thiếu đó.
+
+    Công thức tương đồng lai:
+
+        sim_lai(i,j) = alpha * max(sim_CF(i,j), 0) + (1 - alpha) * max(sim_ND(i,j), 0)
+
+    với alpha = 0.85 — tỉ lệ đã dùng trong experiments/run_experiments.py và
+    là tỉ lệ sinh ra con số 0.1571 ở trên. Giữ nguyên để số liệu báo cáo và
+    số liệu lúc chạy thật khớp nhau.
+
+    sim_CF tính bằng cosine giữa các CỘT của ma trận trọng số tiềm ẩn
+    (người dùng x tài liệu), mỗi lượt tương tác vào ma trận dưới dạng
+    log1p(weight) chứ không phải weight thô — xem ghi chú ở fit().
+
+    Điểm gợi ý cho một người dùng:
+
+        score(c) = tổng theo j thuộc lịch sử   log1p(w_j) * sim_lai_topk(c, j)
+
+    Chỉ giữ `k` láng giềng mạnh nhất của mỗi tài liệu (phần còn lại coi như 0)
+    để cắt nhiễu từ đuôi tương đồng yếu.
+    """
+
+    def __init__(self, alpha: float = 0.85, k: int = 21):
+        if not 0.0 <= alpha <= 1.0:
+            raise ValueError(f"alpha phải trong [0, 1], nhận được {alpha}")
+        self.alpha = float(alpha)
+        self.k = int(k)
+
+        self.content: Optional[DocumentRecommender] = None
+        self.doc_ids_: List[str] = []
+        self._pos: Dict[str, int] = {}
+        self.sim_cf_: Optional[np.ndarray] = None
+        self.sim_content_: Optional[np.ndarray] = None
+        self.sim_hybrid_topk_: Optional[np.ndarray] = None
+
+    # ------------------------------------------------------------------
+    @property
+    def doc_map(self) -> Dict[str, Dict[str, Any]]:
+        """Chuyển tiếp doc_map của mô hình nội dung, để API dùng chung một lối."""
+        return self.content.doc_map if self.content is not None else {}
+
+    # ------------------------------------------------------------------
+    def fit(
+        self,
+        content_rec: "DocumentRecommender",
+        interactions: Any,
+        user_col: str = "user_id",
+        id_col: str = "doc_id",
+        weight_col: str = "weight",
+        action_col: str = "action_type",
+    ) -> "DocumentHybridRecommender":
+        """
+        content_rec : DocumentRecommender ĐÃ fit — cung cấp ma trận tương đồng
+                      nội dung và doc_map. Không fit lại TF-IDF ở đây để khỏi
+                      tốn thêm một lần dựng SVD.
+        interactions: DataFrame hoặc list dict các lượt tương tác tiềm ẩn.
+        """
+        if content_rec is None or content_rec.index is None:
+            raise ValueError("content_rec phải là DocumentRecommender đã gọi fit()")
+
+        self.content = content_rec
+        self.doc_ids_ = [str(d) for d in content_rec.index.ids_]
+        self._pos = {d: i for i, d in enumerate(self.doc_ids_)}
+        n_docs = len(self.doc_ids_)
+
+        rows = self._iter_rows(interactions, user_col, id_col, weight_col, action_col)
+
+        # Ma trận trọng số tiềm ẩn (người dùng x tài liệu).
+        # Dùng log1p(weight) chứ không phải weight thô: một người tải đi tải
+        # lại cùng một tài liệu 20 lần không có nghĩa họ thích nó gấp 20 lần
+        # người tải 1 lần. log1p nén biên độ lại nhưng vẫn giữ thứ tự, nên
+        # người dùng cuồng nhiệt không áp đảo toàn bộ ma trận tương đồng.
+        users: Dict[str, int] = {}
+        triples: List[Tuple[int, int, float]] = []
+        for u_raw, d_raw, w in rows:
+            d_key = str(d_raw)
+            if d_key not in self._pos:
+                continue
+            u_key = str(u_raw)
+            if u_key not in users:
+                users[u_key] = len(users)
+            triples.append((users[u_key], self._pos[d_key], float(np.log1p(max(w, 0.0)))))
+
+        W = np.zeros((max(len(users), 1), n_docs), dtype=np.float64)
+        for u_i, d_i, w in triples:
+            W[u_i, d_i] += w
+
+        # Cosine giữa các CỘT: hai tài liệu giống nhau khi vector "ai đã tải
+        # tôi" của chúng cùng hướng. Chuẩn hóa theo cột trước khi nhân, nên
+        # tài liệu hot không tự động giống mọi thứ chỉ vì nó có nhiều lượt.
+        col_norms = np.maximum(np.linalg.norm(W, axis=0, keepdims=True), 1e-12)
+        V = W / col_norms
+        sim_cf = V.T @ V
+        np.fill_diagonal(sim_cf, 0.0)
+        self.sim_cf_ = sim_cf
+
+        sim_content = np.asarray(content_rec.index.sim_, dtype=np.float64).copy()
+        np.fill_diagonal(sim_content, 0.0)
+        self.sim_content_ = sim_content
+
+        # Chỉ lấy phần dương của mỗi nguồn: tương đồng âm ở đây không mang
+        # nghĩa "trái gu" như với rating, nó chỉ là nhiễu của phép chiếu.
+        blended = (
+            self.alpha * np.maximum(sim_cf, 0.0)
+            + (1.0 - self.alpha) * np.maximum(sim_content, 0.0)
+        )
+        np.fill_diagonal(blended, 0.0)
+
+        # Giữ top-k láng giềng mỗi hàng, phần còn lại về 0.
+        k_eff = min(self.k, max(n_docs - 1, 1))
+        keep = np.zeros_like(blended)
+        top_idx = np.argpartition(-blended, k_eff - 1, axis=1)[:, :k_eff]
+        r_idx = np.arange(n_docs)[:, None]
+        keep[r_idx, top_idx] = blended[r_idx, top_idx]
+        self.sim_hybrid_topk_ = keep
+
+        return self
+
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _iter_rows(interactions, user_col, id_col, weight_col, action_col):
+        """Chuẩn hóa đầu vào về danh sách (user, doc, weight)."""
+        out: List[Tuple[Any, Any, float]] = []
+
+        def _weight_of(get) -> float:
+            w = get(weight_col)
+            if w is not None and str(w) != "nan":
+                try:
+                    return float(w)
+                except (TypeError, ValueError):
+                    pass
+            act = str(get(action_col) or "").strip().lower()
+            return float(IMPLICIT_WEIGHTS.get(act, 1.0))
+
+        if HAS_PANDAS and pd is not None and isinstance(interactions, pd.DataFrame):
+            if interactions.empty:
+                return out
+            cols = set(interactions.columns)
+            if user_col not in cols or id_col not in cols:
+                raise ValueError(
+                    f"Bảng tương tác phải có cột '{user_col}' và '{id_col}'"
+                )
+            for rec in interactions.to_dict(orient="records"):
+                out.append(
+                    (rec.get(user_col), rec.get(id_col), _weight_of(rec.get))
+                )
+            return out
+
+        for rec in interactions or []:
+            if not isinstance(rec, dict):
+                continue
+            out.append((rec.get(user_col), rec.get(id_col), _weight_of(rec.get)))
+        return out
+
+    # ------------------------------------------------------------------
+    def recommend(
+        self,
+        interactions: Union[List[str], List[Dict[str, Any]], Dict[str, float]],
+        n: int = 5,
+        exclude_interacted: bool = True,
+    ) -> List[Dict[str, Any]]:
+        """
+        Trả về cùng dạng dict với DocumentRecommender.recommend(), nên tầng
+        API dùng chung một hàm dựng thẻ, không phải rẽ nhánh.
+        """
+        if self.sim_hybrid_topk_ is None:
+            raise RuntimeError("Cần gọi fit() trước khi gợi ý.")
+
+        liked: Dict[str, float] = {}
+        if isinstance(interactions, dict):
+            for d_id, w in interactions.items():
+                liked[str(d_id)] = float(w)
+        elif isinstance(interactions, list) and interactions and isinstance(interactions[0], dict):
+            for item in interactions:
+                d_id = str(item.get("doc_id", ""))
+                act = item.get("action", item.get("action_type", "download"))
+                liked[d_id] = float(item.get("weight", IMPLICIT_WEIGHTS.get(act, 1.0)))
+        else:
+            for x in interactions or []:
+                liked[str(x)] = 1.0
+
+        pairs = [(d, w) for d, w in liked.items() if d in self._pos]
+        if not pairs:
+            # Chưa có lịch sử thì không có điểm tựa nào để lai, lùi về danh
+            # sách phổ biến thật của mô hình nội dung (đã nạp set_popularity).
+            return self.content._fallback_popular(n)
+
+        src_pos = np.array([self._pos[d] for d, _ in pairs])
+        src_w = np.array([float(np.log1p(max(w, 0.0))) for _, w in pairs])
+
+        # score(c) = tổng log1p(w_j) * sim_lai_topk(c, j)
+        scores = self.sim_hybrid_topk_[:, src_pos] @ src_w
+        if exclude_interacted:
+            scores[src_pos] = -np.inf
+
+        finite = np.isfinite(scores)
+        if not finite.any():
+            return self.content._fallback_popular(n)
+        cand = np.where(finite)[0]
+        order = cand[np.argsort(-scores[cand], kind="stable")[: int(n)]]
+
+        results: List[Dict[str, Any]] = []
+        for c in order:
+            c = int(c)
+            # Nguồn đóng góp nhiều nhất, để giải thích được gợi ý.
+            contrib = self.sim_hybrid_topk_[c, src_pos] * src_w
+            b = int(np.argmax(contrib))
+            best_id = pairs[b][0]
+            best_pos = int(src_pos[b])
+            cf_part = float(max(self.sim_cf_[c, best_pos], 0.0))
+            nd_part = float(max(self.sim_content_[c, best_pos], 0.0))
+            src_title = self.doc_map.get(best_id, {}).get("title", f"Tài liệu #{best_id}")
+
+            # Nói rõ tín hiệu nào thắng, đúng yêu cầu gợi ý phải giải thích được.
+            if cf_part * self.alpha >= nd_part * (1.0 - self.alpha) and cf_part > 0:
+                reason = (
+                    f"Người đã tải '{src_title}' thường tải tiếp tài liệu này "
+                    f"(mức đồng tải: {cf_part * 100:.1f}%)"
+                )
+            else:
+                reason = (
+                    f"Vì bạn đã quan tâm đến '{src_title}' "
+                    f"(độ tương đồng nội dung: {nd_part * 100:.1f}%)"
+                )
+
+            d_key = self.doc_ids_[c]
+            info = self.doc_map.get(d_key, {})
+            results.append(
+                {
+                    "doc_id": d_key,
+                    "title": info.get("title", f"Doc {d_key}"),
+                    "category": info.get("category", "General"),
+                    "score": round(float(scores[c]), 4),
+                    "similarity_to_key": round(max(cf_part, nd_part), 4),
+                    "reason": reason,
+                    "based_on_doc_id": best_id,
+                    "tags": info.get("tags", []),
+                }
+            )
+        return results
 
 
 # ==========================================================================

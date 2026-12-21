@@ -460,7 +460,7 @@
         "NDCG@10": 0.265498,
         "Coverage@10": 0.075342,
         "Diversity@10": 0.59661,
-        "TotalTime_ms": 755.6
+        "TotalTime_ms": 438.7
       },
       {
         "Architecture": "User-based KNN",
@@ -473,7 +473,7 @@
         "NDCG@10": 0.207616,
         "Coverage@10": 0.061096,
         "Diversity@10": 0.586712,
-        "TotalTime_ms": 618.3
+        "TotalTime_ms": 435.4
       },
       {
         "Architecture": "User-based KNN",
@@ -486,7 +486,33 @@
         "NDCG@10": 0.246673,
         "Coverage@10": 0.087397,
         "Diversity@10": 0.599859,
-        "TotalTime_ms": 649.0
+        "TotalTime_ms": 418.6
+      },
+      {
+        "Architecture": "User-based KNN",
+        "Similarity": "Euclidean",
+        "k": 21,
+        "RMSE": 0.860644,
+        "MAE": 0.659213,
+        "Precision@10": 0.16495,
+        "Recall@10": 0.131895,
+        "NDCG@10": 0.209702,
+        "Coverage@10": 0.049863,
+        "Diversity@10": 0.580548,
+        "TotalTime_ms": 390.6
+      },
+      {
+        "Architecture": "User-based KNN",
+        "Similarity": "Manhattan",
+        "k": 21,
+        "RMSE": 0.859692,
+        "MAE": 0.6582,
+        "Precision@10": 0.171595,
+        "Recall@10": 0.14018,
+        "NDCG@10": 0.216786,
+        "Coverage@10": 0.052329,
+        "Diversity@10": 0.581495,
+        "TotalTime_ms": 829.9
       },
       {
         "Architecture": "Item-based KNN",
@@ -499,7 +525,7 @@
         "NDCG@10": 0.290031,
         "Coverage@10": 0.161644,
         "Diversity@10": 0.625609,
-        "TotalTime_ms": 2608.2
+        "TotalTime_ms": 1416.8
       },
       {
         "Architecture": "Item-based KNN",
@@ -512,7 +538,7 @@
         "NDCG@10": 0.095065,
         "Coverage@10": 0.34137,
         "Diversity@10": 0.810214,
-        "TotalTime_ms": 2562.2
+        "TotalTime_ms": 1621.3
       },
       {
         "Architecture": "Item-based KNN",
@@ -525,7 +551,33 @@
         "NDCG@10": 0.128361,
         "Coverage@10": 0.247397,
         "Diversity@10": 0.758815,
-        "TotalTime_ms": 2785.0
+        "TotalTime_ms": 1627.7
+      },
+      {
+        "Architecture": "Item-based KNN",
+        "Similarity": "Euclidean",
+        "k": 21,
+        "RMSE": 0.856453,
+        "MAE": 0.656051,
+        "Precision@10": 0.162126,
+        "Recall@10": 0.119978,
+        "NDCG@10": 0.208834,
+        "Coverage@10": 0.236164,
+        "Diversity@10": 0.700164,
+        "TotalTime_ms": 1904.6
+      },
+      {
+        "Architecture": "Item-based KNN",
+        "Similarity": "Manhattan",
+        "k": 21,
+        "RMSE": 0.854405,
+        "MAE": 0.653935,
+        "Precision@10": 0.177243,
+        "Recall@10": 0.131832,
+        "NDCG@10": 0.225816,
+        "Coverage@10": 0.229589,
+        "Diversity@10": 0.690079,
+        "TotalTime_ms": 5526.6
       }
     ],
     "baselines": {
@@ -549,10 +601,10 @@
       }
     },
     "latency": {
-      "user_sim_build_ms": 111.1,
-      "item_sim_build_ms": 1109.0,
-      "user_knn_query_ms": 0.864,
-      "item_knn_cached_query_ms": 0.696
+      "user_sim_build_ms": 158.45,
+      "item_sim_build_ms": 599.27,
+      "user_knn_query_ms": 1.003,
+      "item_knn_cached_query_ms": 0.086
     }
   },
   "newitem_and_docs": {
@@ -820,7 +872,7 @@
         "Diversity@10": 0.672149
       }
     ],
-    "cold_query_ms": 0.696,
+    "cold_query_ms": 0.393,
     "baselines": {
       "Random": {
         "RMSE": 1.860337,
@@ -844,22 +896,22 @@
     "documents_domain": {
       "n_docs": 400,
       "tfidf_features": 1746,
-      "svd_build_ms": 81.09,
+      "svd_build_ms": 83.78,
       "TF-IDF Cosine KNN": {
         "Precision@10": 0.020286,
         "Recall@10": 0.045619,
         "NDCG@10": 0.033598,
         "Coverage@10": 0.8475,
         "Diversity@10": 0.460447,
-        "Query_ms": 0.05
+        "Query_ms": 0.042
       },
       "TF-IDF + SVD(100) KNN": {
         "Precision@10": 0.020857,
         "Recall@10": 0.046952,
-        "NDCG@10": 0.032399,
+        "NDCG@10": 0.032116,
         "Coverage@10": 0.8475,
         "Diversity@10": 0.470473,
-        "Query_ms": 0.064
+        "Query_ms": 0.041
       },
       "Implicit-CF + TF-IDF Hybrid KNN": {
         "Precision@10": 0.157143,
@@ -867,7 +919,7 @@
         "NDCG@10": 0.36379,
         "Coverage@10": 0.4775,
         "Diversity@10": 0.854236,
-        "Query_ms": 0.05
+        "Query_ms": 0.031
       },
       "Random": {
         "Precision@10": 0.01,

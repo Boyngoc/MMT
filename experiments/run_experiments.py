@@ -3,7 +3,8 @@
 Runs:
 1. K-sweep (k = 1, 3, ..., 51) on MovieLens (User-based & Item-based KNN) and
    on New-Item Cold-Start (src/rec_newitem.py).
-2. Similarity comparison: Cosine vs Pearson vs Adjusted-Cosine.
+2. Similarity comparison: Cosine vs Pearson vs Adjusted-Cosine vs Euclidean vs
+   Manhattan (hai do do khoang cach duoc doi sang do tuong dong qua 1/(1+d)).
 3. Architecture comparison: User-based KNN vs Item-based KNN (+ latency).
 4. Baseline comparison: Random & Most-Popular vs KNN across all 3 domains
    (Movies, New Products Cold-Start, Documents TF-IDF + TruncatedSVD).
@@ -42,12 +43,23 @@ from src.evaluate import (
     rmse,
 )
 from src.rec_newitem import NewItemRecommender, _cosine_similarity_matrix, load_data as load_products
+from src.similarity import distance_to_similarity
 
 RAW_DIR = MMT_ROOT / "data" / "raw"
 FIG_DIR = MMT_ROOT / "experiments" / "figures"
 RES_DIR = MMT_ROOT / "experiments" / "results"
 SEED = 42
 K_SWEEP_VALUES = list(range(1, 52, 2))  # 1, 3, 5, ..., 51
+
+# Cac do do dem so sanh o Bang 1 / Hinh 4. Them mot dong o day la bang va hinh
+# tu co them cot, khong phai sua rai rac nhieu cho.
+SIMILARITY_METRICS: List[Tuple[str, str]] = [
+    ("Cosine", "cosine"),
+    ("Pearson", "pearson"),
+    ("Adjusted-Cosine", "adjusted_cosine"),
+    ("Euclidean", "euclidean"),
+    ("Manhattan", "manhattan"),
+]
 
 plt.rcParams.update(
     {
@@ -79,8 +91,65 @@ def _train_test_split_per_user(
     return pd.concat(train_parts, ignore_index=True), pd.concat(test_parts, ignore_index=True)
 
 
+def _masked_euclidean_sim(X: np.ndarray, MX: np.ndarray, overlap: np.ndarray) -> np.ndarray:
+    """Khoang cach Euclidean tren cac o DONG DANH GIA, doi sang do tuong dong.
+
+    Khong the goi thang src.similarity.euclidean() tren ma tran rating: ham do
+    coi o trong la diem 0, nghia la "chua xem" bi hieu thanh "cham 0 diem" va
+    hai nguoi cung bo trong mot phim lai duoc tinh la giong nhau. O day moi
+    tong chi chay tren tap I_uv (ca hai deu da danh gia):
+
+        d(u,v) = sqrt( sum_{i in I_uv} (r_ui - r_vi)^2 / |I_uv| )
+
+    Chia cho |I_uv| de khoang cach khong bi phong to chi vi hai nguoi cung
+    danh gia nhieu phim. Khai trien (a-b)^2 = a^2 + b^2 - 2ab cho phep vector
+    hoa toan bo bang 3 phep nhan ma tran.
+    """
+    sq = (X ** 2) @ MX.T                       # sum r_ui^2 tren tap dong danh gia
+    d2 = np.maximum(sq + sq.T - 2.0 * (X @ X.T), 0.0)
+    d = np.sqrt(d2 / np.maximum(overlap, 1.0))
+    return distance_to_similarity(d)
+
+
+def _masked_manhattan_sim(X: np.ndarray, MX: np.ndarray, overlap: np.ndarray) -> np.ndarray:
+    """Khoang cach Manhattan tren cac o DONG DANH GIA, doi sang do tuong dong.
+
+        d(u,v) = sum_{i in I_uv} |r_ui - r_vi| / |I_uv|
+
+    Tri tuyet doi khong khai trien duoc thanh phep nhan ma tran nhu Euclidean.
+    Nhung diem MovieLens chi nhan 10 muc roi rac (0.5 ... 5.0), nen dung dang
+    phan ra theo nguong:
+
+        |a - b| = sum_t (l_{t+1} - l_t) * |1[a >= l_{t+1}] - 1[b >= l_{t+1}]|
+
+    va voi bien nhi phan thi |x - y| = x + y - 2xy. Nho vay moi nguong chi ton
+    2 phep nhan ma tran -> nhanh hon vong lap thuan khoang 30 lan (1.6s so voi
+    52s tren ma tran 3650 item), ket qua van dung tuyet doi.
+    """
+    levels = np.unique(X[MX > 0])
+    n = X.shape[0]
+    D = np.zeros((n, n), dtype=np.float64)
+
+    if len(levels) <= 32:
+        for t in range(1, len(levels)):
+            w = float(levels[t] - levels[t - 1])
+            I = ((X >= levels[t]) & (MX > 0)).astype(np.float64)
+            S = I @ MX.T                       # sum 1[r_ui >= l] tren tap dong danh gia
+            D += w * (S + S.T - 2.0 * (I @ I.T))
+    else:
+        # Du phong cho du lieu nhieu muc gia tri (vi du trong so phan hoi ngam):
+        # tinh thang theo tung khoi hang de khoi tran bo nho.
+        for start in range(0, n, 256):
+            end = min(start + 256, n)
+            diff = np.abs(X[start:end, None, :] - X[None, :, :])
+            D[start:end] = (diff * (MX[start:end, None, :] * MX[None, :, :])).sum(axis=2)
+
+    D = np.maximum(D, 0.0) / np.maximum(overlap, 1.0)
+    return distance_to_similarity(D)
+
+
 def _compute_user_sim(R: np.ndarray, M: np.ndarray, metric: str, min_overlap: int = 2) -> np.ndarray:
-    """Compute |U|x|U| similarity matrix for Cosine, Pearson, or Adjusted-Cosine."""
+    """Compute |U|x|U| similarity matrix (Cosine, Pearson, Adjusted-Cosine, Euclidean, Manhattan)."""
     n_u = R.shape[0]
     overlap = M @ M.T
     if metric == "cosine":
@@ -106,6 +175,10 @@ def _compute_user_sim(R: np.ndarray, M: np.ndarray, metric: str, min_overlap: in
         norms = np.linalg.norm(C, axis=1, keepdims=True)
         denom = np.maximum(norms @ norms.T, 1e-12)
         sim = num / denom
+    elif metric == "euclidean":
+        sim = _masked_euclidean_sim(R, M, overlap)
+    elif metric == "manhattan":
+        sim = _masked_manhattan_sim(R, M, overlap)
     else:
         raise ValueError(f"Unknown similarity metric: {metric}")
 
@@ -115,7 +188,7 @@ def _compute_user_sim(R: np.ndarray, M: np.ndarray, metric: str, min_overlap: in
 
 
 def _compute_item_sim(R: np.ndarray, M: np.ndarray, metric: str, min_overlap: int = 2) -> np.ndarray:
-    """Compute |I|x|I| similarity matrix for Cosine, Pearson, or Adjusted-Cosine."""
+    """Compute |I|x|I| similarity matrix (Cosine, Pearson, Adjusted-Cosine, Euclidean, Manhattan)."""
     overlap = M.T @ M
     if metric == "cosine":
         num = R.T @ R
@@ -140,6 +213,10 @@ def _compute_item_sim(R: np.ndarray, M: np.ndarray, metric: str, min_overlap: in
         d1 = c2_t @ M
         denom = np.sqrt(np.maximum(d1 * d1.T, 1e-12))
         sim = np.where(denom > 1e-10, num / denom, 0.0)
+    elif metric == "euclidean":
+        sim = _masked_euclidean_sim(np.ascontiguousarray(R.T), np.ascontiguousarray(M.T), overlap)
+    elif metric == "manhattan":
+        sim = _masked_manhattan_sim(np.ascontiguousarray(R.T), np.ascontiguousarray(M.T), overlap)
     else:
         raise ValueError(f"Unknown similarity metric: {metric}")
 
@@ -384,12 +461,16 @@ def run_movielens_experiments() -> dict:
             }
         )
 
-    # --- B. Similarity Comparison at k = 21 (Cosine vs Pearson vs Adjusted-Cosine) ---
+    # --- B. Similarity Comparison at k = 21 ---
+    # Ba do do TUONG DONG (Cosine, Pearson, Adjusted-Cosine) dat canh hai do do
+    # KHOANG CACH (Euclidean, Manhattan) da doi sang tuong dong bang 1/(1+d).
+    # Muc dich: tra loi bang so lieu cho cau hoi "vi sao khong dung Euclidean?"
+    # thay vi chi ve hinh minh hoa ly thuyet o Chuong 1.
     print("[3/4] Running similarity comparison & baselines on MovieLens...")
     k_opt = 21
     sim_rows = []
     for arch in ["User-based KNN", "Item-based KNN"]:
-        for sim_name, metric in [("Cosine", "cosine"), ("Pearson", "pearson"), ("Adjusted-Cosine", "adjusted_cosine")]:
+        for sim_name, metric in SIMILARITY_METRICS:
             t_start = time.perf_counter()
             if arch == "User-based KNN":
                 sim_mat = _compute_user_sim(R, M, metric, min_overlap=3)
@@ -896,8 +977,8 @@ def save_tables_and_figures(ml_res: dict, ni_res: dict) -> None:
     plt.savefig(FIG_DIR / "fig3_k_sweep_ranking.png", dpi=300)
     plt.close(fig)
 
-    # Fig 4: Similarity comparison (Cosine vs Pearson vs Adjusted-Cosine)
-    sims = ["Cosine", "Pearson", "Adjusted-Cosine"]
+    # Fig 4: Similarity comparison (3 do do tuong dong + 2 do do khoang cach)
+    sims = [name for name, _ in SIMILARITY_METRICS]
     u_rmse = [next(r["RMSE"] for r in ml_res["similarity_comparison"] if r["Architecture"] == "User-based KNN" and r["Similarity"] == s) for s in sims]
     i_rmse = [next(r["RMSE"] for r in ml_res["similarity_comparison"] if r["Architecture"] == "Item-based KNN" and r["Similarity"] == s) for s in sims]
     u_ndcg = [next(r["NDCG@10"] for r in ml_res["similarity_comparison"] if r["Architecture"] == "User-based KNN" and r["Similarity"] == s) for s in sims]
@@ -905,11 +986,11 @@ def save_tables_and_figures(ml_res: dict, ni_res: dict) -> None:
 
     x = np.arange(len(sims))
     w = 0.35
-    fig, axes = plt.subplots(1, 2, figsize=(11, 4.3))
+    fig, axes = plt.subplots(1, 2, figsize=(13, 4.6))
     b1 = axes[0].bar(x - w / 2, u_rmse, w, label="User-based KNN", color="#3182CE")
     b2 = axes[0].bar(x + w / 2, i_rmse, w, label="Item-based KNN", color="#38A169")
     axes[0].set_xticks(x)
-    axes[0].set_xticklabels(sims)
+    axes[0].set_xticklabels([n.replace("-", "-\n") for n in sims], fontsize=9)
     axes[0].set_title("So sánh RMSE theo độ đo tương đồng (k = 21)")
     axes[0].set_ylabel("RMSE (càng thấp càng tốt)")
     axes[0].set_ylim(0, max(u_rmse + i_rmse) * 1.28)
@@ -921,7 +1002,7 @@ def save_tables_and_figures(ml_res: dict, ni_res: dict) -> None:
     b3 = axes[1].bar(x - w / 2, u_ndcg, w, label="User-based KNN", color="#3182CE")
     b4 = axes[1].bar(x + w / 2, i_ndcg, w, label="Item-based KNN", color="#38A169")
     axes[1].set_xticks(x)
-    axes[1].set_xticklabels(sims)
+    axes[1].set_xticklabels([n.replace("-", "-\n") for n in sims], fontsize=9)
     axes[1].set_title("So sánh NDCG@10 theo độ đo tương đồng (k = 21)")
     axes[1].set_ylabel("NDCG@10 (càng cao càng tốt)")
     axes[1].set_ylim(0, max(u_ndcg + i_ndcg) * 1.28)

@@ -63,7 +63,7 @@ import traceback
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -77,7 +77,10 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 from src.db import Database  # noqa: E402
-from src.rec_document import DocumentRecommender  # noqa: E402
+from src.rec_document import (  # noqa: E402
+    DocumentRecommender,
+    DocumentHybridRecommender,
+)
 from src.rec_movie import MovieRecommender, build_user_item, load_movielens  # noqa: E402
 from src.rec_newitem import NewItemRecommender  # noqa: E402
 from src.rec_newitem import load_data as load_product_data  # noqa: E402
@@ -105,7 +108,8 @@ DB_DOMAIN = {"movie": "movie", "document": "document", "newitem": "product"}
 # có thêm mục, không phải sửa hai chỗ rồi lệch nhau.
 ALGO_CHOICES: Dict[str, List[str]] = {
     "movie": ["item_based", "user_based"],
-    "document": ["svd_cosine", "tfidf_cosine"],
+    # implicit_hybrid dung dau = mac dinh (xem _resolve_algo).
+    "document": ["implicit_hybrid", "svd_cosine", "tfidf_cosine"],
     "newitem": ["hybrid", "content_knn"],
 }
 
@@ -113,7 +117,8 @@ ALGO_CHOICES: Dict[str, List[str]] = {
 ALGO_LABELS: Dict[str, str] = {
     "item_based": "Item-based KNN · Adjusted Cosine (mặc định)",
     "user_based": "User-based KNN · Pearson Correlation",
-    "svd_cosine": "TF-IDF + TruncatedSVD(50) + Cosine (mặc định)",
+    "implicit_hybrid": "Implicit-CF + TF-IDF Hybrid KNN (mặc định)",
+    "svd_cosine": "TF-IDF + TruncatedSVD(50) + Cosine (nội dung thuần)",
     "tfidf_cosine": "TF-IDF thuần + Cosine (không giảm chiều)",
     "hybrid": "Content-based KNN + Hybrid Switching (mặc định)",
     "content_knn": "Content-based KNN thuần (chỉ vector đặc trưng)",
@@ -142,6 +147,12 @@ class Engines:
     # Biến thể không giảm chiều (TF-IDF thuần) để so sánh với bản SVD/LSA.
     doc_tfidf: Optional[DocumentRecommender] = None
     doc_tfidf_algo: str = ""
+    # Ban lai Implicit-CF + noi dung. Day la bien the mac dinh: trong ba
+    # bien the tai lieu, chi mot minh no vuot duoc baseline Most-Popular
+    # (P@10 0.1800 so voi 0.1343 cua Most-Popular va 0.0231 cua noi dung
+    # thuan, do tren holdout 80/20 chia theo thoi gian).
+    doc_hybrid: Optional[DocumentHybridRecommender] = None
+    doc_hybrid_algo: str = ""
 
     newitem: Optional[NewItemRecommender] = None
     products: Optional[pd.DataFrame] = None
@@ -159,7 +170,13 @@ class Engines:
     def status(self) -> Dict[str, Any]:
         return {
             "movie": {"ready": self.movie is not None, "algorithm": self.movie_algo},
-            "document": {"ready": self.doc is not None, "algorithm": self.doc_algo},
+            # Bao ten bien the MAC DINH dang phuc vu, khong phai ban SVD:
+            # tu khi implicit_hybrid dung dau ALGO_CHOICES thi request khong
+            # kem ?algo= se chay hybrid, bao doc_algo o day se sai su that.
+            "document": {
+                "ready": self.doc is not None,
+                "algorithm": self.doc_hybrid_algo or self.doc_algo,
+            },
             "newitem": {"ready": self.newitem is not None, "algorithm": self.newitem_algo},
             "errors": self.errors,
             "load_seconds": round(self.load_seconds, 2),
@@ -202,6 +219,9 @@ def _load_documents(e: Engines) -> None:
     e.doc = DocumentRecommender(
         max_features=5000, ngram_range=(1, 2), n_components=50, k=10
     ).fit(docs, id_col="doc_id", text_cols=["title", "abstract", "tags"])
+    # Xếp hạng phổ biến thật từ bảng tương tác, để người dùng chưa tải tài liệu
+    # nào nhận được Top-N theo lượt tải chứ không phải N dòng đầu của file.
+    e.doc.set_popularity(inter)
 
     # Gom lịch sử tương tác theo người dùng, cộng dồn trọng số của các lượt
     # trên cùng một tài liệu (tải 2 lần = tín hiệu mạnh hơn tải 1 lần).
@@ -224,9 +244,17 @@ def _load_documents(e: Engines) -> None:
     e.doc_tfidf = DocumentRecommender(
         max_features=5000, ngram_range=(1, 2), n_components=None, k=10
     ).fit(docs, id_col="doc_id", text_cols=["title", "abstract", "tags"])
+    e.doc_tfidf.set_popularity(inter)
     e.doc_tfidf_algo = "tfidf_raw_cosine_knn_k10"
+
+    # Ban lai: tron tuong dong dong-tai (implicit item-CF) voi tuong dong noi
+    # dung cua ban SVD da fit o tren, ti le 0.85/0.15 dung nhu thuc nghiem.
+    # Khong fit lai TF-IDF nen chi ton them ~0.1s.
+    e.doc_hybrid = DocumentHybridRecommender(alpha=0.85, k=21).fit(e.doc, inter)
+    e.doc_hybrid_algo = "implicit_cf_tfidf_hybrid_knn_k21_a085"
+
     print(f"    [document] {len(docs)} tai lieu  {len(hist)} nguoi dung co lich su"
-          f"  (2 bien the: svd50 + tfidf thuan)")
+          f"  (3 bien the: hybrid[mac dinh] + svd50 + tfidf thuan)")
 
 
 def _load_newitem(e: Engines) -> None:
@@ -291,7 +319,7 @@ app = FastAPI(
     description=(
         "Server gợi ý cho ba bài toán: xem phim (Collaborative Filtering), "
         "tài liệu download (TF-IDF + Cosine) và hàng mới (Content-based + Hybrid). "
-        "Đồ án môn Mạng máy tính."
+        "Đồ án môn Trí tuệ nhân tạo."
     ),
     version=API_VERSION,
     lifespan=lifespan,
@@ -510,7 +538,10 @@ def _algo_name(domain: str, algo: str) -> str:
     if domain == "movie":
         return ENGINES.movie_ub_algo if algo == "user_based" else ENGINES.movie_algo
     if domain == "document":
-        return ENGINES.doc_tfidf_algo if algo == "tfidf_cosine" else ENGINES.doc_algo
+        return {
+            "tfidf_cosine": ENGINES.doc_tfidf_algo,
+            "implicit_hybrid": ENGINES.doc_hybrid_algo,
+        }.get(algo, ENGINES.doc_algo)
     if algo == "content_knn":
         k = getattr(ENGINES.newitem, "k_neighbors", "")
         return f"content_knn_pure_k{k}"
@@ -569,6 +600,113 @@ def _profile(domain: str, user_id: str) -> Dict[str, Any]:
     return {"label": label, "items": items, "summary": summary}
 
 
+# ==========================================================================
+# Gợi ý theo độ phổ biến — lối lùi cho NGƯỜI DÙNG MỚI (cold-start user)
+# ==========================================================================
+# KNN không gợi ý được cho người chưa có tương tác nào: ma trận không có dòng
+# của họ, mọi độ tương đồng đều bằng 0. Trước đây API trả 404 cho trường hợp
+# này, nghĩa là người dùng mới mở giao diện lên chỉ thấy báo lỗi — đúng y cái
+# cold-start mà báo cáo phân tích ở mục 1.3.5 nhưng chưa xử lý trong mã. Lối
+# lùi chuẩn mực là gợi ý theo độ phổ biến, và phải nói rõ với người dùng rằng
+# đây là danh sách chung chứ chưa phải gợi ý cá nhân hóa.
+_POPULAR_RANKING: Dict[str, List[Tuple[Any, int, float]]] = {}
+
+
+def _popular_ranking(domain: str) -> List[Tuple[Any, int, float]]:
+    """
+    Thứ tự phổ biến giảm dần: (id, số lượt tương tác, điểm trung bình).
+
+    Xếp theo SỐ LƯỢT trước, điểm trung bình chỉ dùng để phá hòa — nếu xếp theo
+    điểm trung bình thì một phim duy nhất được chấm 5★ sẽ đứng trên cả nghìn
+    phim được hàng trăm người chấm 4★.
+
+    Tính một lần rồi giữ lại: dữ liệu huấn luyện không đổi trong vòng đời
+    tiến trình, mà groupby trên 100.000 dòng ratings cho mỗi request thì lãng
+    phí và làm hỏng chính con số độ trễ đang đo ở mục 2.6.
+    """
+    if domain in _POPULAR_RANKING:
+        return _POPULAR_RANKING[domain]
+
+    ranking: List[Tuple[Any, int, float]] = []
+    if domain == "movie" and ENGINES.movie is not None and ENGINES.movie_ratings is not None:
+        stats = ENGINES.movie_ratings.groupby("movieId")["rating"].agg(["count", "mean"])
+        # Chỉ giữ phim có trong ma trận đã huấn luyện, để thẻ gợi ý vẫn tra
+        # được tên và thể loại.
+        known = ENGINES.movie.engine._ipos
+        stats = stats[stats.index.isin(known.keys())]
+        stats = stats.sort_values(["count", "mean"], ascending=[False, False])
+        ranking = [
+            (int(mid), int(row["count"]), float(row["mean"]))
+            for mid, row in stats.iterrows()
+        ]
+    elif domain == "newitem" and ENGINES.newitem is not None:
+        rec = ENGINES.newitem
+        counts = np.asarray(rec.item_interaction_counts, dtype=np.int64)
+        means = np.asarray(rec.item_mean_ratings, dtype=np.float64)
+        if counts.size:
+            # lexsort xét khóa CUỐI trước, nên số lượt phải đứng sau điểm.
+            order = np.lexsort((-means, -counts))
+            ranking = [
+                (int(rec.idx_to_pid[int(i)]), int(counts[i]), float(means[i]))
+                for i in order
+            ]
+
+    _POPULAR_RANKING[domain] = ranking
+    return ranking
+
+
+def _movie_popular_cards(n: int) -> List[Dict[str, Any]]:
+    """Top-N phim phổ biến nhất, cho người dùng chưa có trong ma trận."""
+    rec = ENGINES.movie
+    cards: List[Dict[str, Any]] = []
+    for movie_id, count, mean_rating in _popular_ranking("movie")[:n]:
+        genres = rec._genres(movie_id)
+        cards.append({
+            "id": str(movie_id),
+            "title": rec._title(movie_id),
+            "category": genres.replace("|", " | ") or "Chung",
+            "description": (
+                f"Phim thuộc thể loại {genres.replace('|', ', ')}."
+                if genres and genres != "(no genres listed)"
+                else "Phim phổ biến trong toàn hệ thống."
+            ),
+            "tags": [g for g in genres.split("|") if g and g != "(no genres listed)"],
+            "scoreLabel": f"Điểm trung bình: {mean_rating:.2f} / 5.0 ★ ({count:,} lượt chấm)",
+            "reason": (
+                f"Bạn chưa có lịch sử đánh giá — đây là phim được xem nhiều nhất "
+                f"({count:,} lượt chấm, trung bình {mean_rating:.2f}★)"
+            ),
+            "score": round(float(mean_rating), 4),
+            "cold_start": True,
+        })
+    return cards
+
+
+def _newitem_popular_cards(n: int) -> List[Dict[str, Any]]:
+    """Top-N sản phẩm bán chạy nhất, cho khách hàng chưa có trong dữ liệu."""
+    products = ENGINES.products
+    cards: List[Dict[str, Any]] = []
+    for pid, count, mean_rating in _popular_ranking("newitem")[:n]:
+        info = products.loc[pid] if products is not None and pid in products.index else None
+        tags = str(info["tags"]) if info is not None else ""
+        price = float(info["price_vnd"]) if info is not None else 0.0
+        cards.append({
+            "id": str(pid),
+            "title": _vi(info["name"]) if info is not None else f"San pham #{pid}",
+            "category": _vi(f"{info['category']} | {info['brand']}") if info is not None else "Hàng mới",
+            "description": f"Giá {_vnd(price)} VND." if info is not None else "",
+            "tags": [t.strip() for t in tags.split(",") if t.strip()][:4],
+            "scoreLabel": f"Điểm trung bình: {mean_rating:.2f} / 5.0 ★ ({count:,} lượt mua)",
+            "reason": (
+                f"Bạn chưa có lịch sử mua hàng — đây là sản phẩm bán chạy nhất "
+                f"({count:,} lượt mua, trung bình {mean_rating:.2f}★)"
+            ),
+            "score": round(float(mean_rating), 4),
+            "cold_start": True,
+        })
+    return cards
+
+
 def _movie_cards(user_id: int, n: int, algo: str = "item_based") -> List[Dict[str, Any]]:
     rec = ENGINES.movie_ub if algo == "user_based" else ENGINES.movie
     if rec is None:
@@ -578,13 +716,11 @@ def _movie_cards(user_id: int, n: int, algo: str = "item_based") -> List[Dict[st
         )
     engine = rec.engine
     if user_id not in engine._upos:
-        raise HTTPException(
-            status_code=404,
-            detail=(
-                f"Khong co userId={user_id} trong ma tran da huan luyen. "
-                "Nguoi dung co duoi 10 luot cham da bi loc o buoc build_user_item."
-            ),
-        )
+        # Người dùng mới (hoặc bị lọc ở bước build_user_item vì dưới 10 lượt
+        # chấm): không có dòng trong ma trận nên KNN không chạy được. Lùi về
+        # Most-Popular thay vì trả 404 — chính là baseline đang so sánh ở mục
+        # 2.6.4 của báo cáo.
+        return _movie_popular_cards(n)
 
     # Hàm giải thích của biến thể user-based cần biết người dùng này nằm ở
     # dòng nào của ma trận tương đồng user-user; gắn tạm vào engine để khỏi
@@ -687,8 +823,11 @@ def _movie_reason_user_based(engine, rec, movie_id: int, liked) -> str:
         return "Gợi ý từ nhóm người dùng có sở thích gần với bạn"
 
 
-def _doc_cards(user_id: str, n: int, algo: str = "svd_cosine") -> List[Dict[str, Any]]:
-    rec = ENGINES.doc_tfidf if algo == "tfidf_cosine" else ENGINES.doc
+def _doc_cards(user_id: str, n: int, algo: str = "implicit_hybrid") -> List[Dict[str, Any]]:
+    rec = {
+        "tfidf_cosine": ENGINES.doc_tfidf,
+        "implicit_hybrid": ENGINES.doc_hybrid,
+    }.get(algo, ENGINES.doc)
     if rec is None:
         raise HTTPException(
             status_code=503,
@@ -700,12 +839,9 @@ def _doc_cards(user_id: str, n: int, algo: str = "svd_cosine") -> List[Dict[str,
     if DB is not None:
         for row in DB.get_user_document_interactions(user_id):
             history.append({"doc_id": row["doc_id"], "weight": row["weight"]})
-    if not history:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Nguoi dung {user_id} chua co lich su tuong tac tai lieu nao.",
-        )
-
+    # Lịch sử rỗng không còn là lỗi: rec.recommend({}) lùi về danh sách phổ
+    # biến thật (xem DocumentRecommender.set_popularity), nên người dùng mới
+    # vẫn nhận được Top-N kèm lời giải thích trung thực.
     liked = {h["doc_id"]: h["weight"] for h in history}
     raw = rec.recommend(liked, n=n)
     cards = []
@@ -734,9 +870,12 @@ def _doc_cards(user_id: str, n: int, algo: str = "svd_cosine") -> List[Dict[str,
             "scoreLabel": (
                 f"Điểm phù hợp: {item['score']:.3f} "
                 f"(tổng hợp từ {len(liked)} tài liệu bạn đã tải)"
+                if liked
+                else f"Mức phổ biến: {item['score']:.3f} (cao nhất = 1.000)"
             ),
             "reason": _vi(item.get("reason", "")),
             "score": item["score"],
+            "cold_start": not liked,
         })
     return cards
 
@@ -769,10 +908,8 @@ def _newitem_cards(user_id: int, n: int, algo: str = "hybrid") -> List[Dict[str,
             user_id, top_n=n, content_only=(algo == "content_knn")
         )
     except KeyError:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Khong co khach hang user_id={user_id} trong du lieu san pham.",
-        )
+        # Khách hàng mới chưa từng mua gì: lùi về danh sách bán chạy.
+        return _newitem_popular_cards(n)
 
     products = ENGINES.products
     cards = []
@@ -810,7 +947,7 @@ def root() -> Dict[str, Any]:
     định dùng dữ liệu thật hay dữ liệu mô phỏng.
     """
     return {
-        "service": "He goi y KNN - do an Mang may tinh",
+        "service": "He goi y KNN - do an Tri tue nhan tao",
         "version": API_VERSION,
         "status": "ok",
         "engines": ENGINES.status(),
@@ -947,15 +1084,23 @@ def recommend_by_domain(
         cards = _doc_cards(uid, n, algo_key)
     else:
         cards = _newitem_cards(_as_int(uid, "user_id"), n, algo_key)
+    # Người dùng mới thì cả ba miền đều lùi về Most-Popular. Ghi đúng tên
+    # chiến lược đã chạy vào nhật ký và vào phản hồi, nếu không thì bảng đo độ
+    # trễ và `recommendation_logs` sẽ ghi là KNN trong khi thực tế không hề
+    # chạy KNN lần nào.
+    cold = bool(cards) and all(c.get("cold_start") for c in cards)
     algo_name = _algo_name(domain, algo_key)
+    if cold:
+        algo_name = f"Most-Popular — người dùng mới, chưa chạy {_algo_name(domain, algo_key)}"
 
     ms = (time.perf_counter() - t0) * 1000
     _log(domain, "user", uid, algo_name, [c["id"] for c in cards], ms)
     return {
         "domain": domain,
         "user_id": uid,
-        "algo": algo_key,
+        "algo": "most_popular" if cold else algo_key,
         "algorithm": algo_name,
+        "cold_start_user": cold,
         "profile": _profile(domain, uid),
         "count": len(cards),
         "latency_ms": round(ms, 2),

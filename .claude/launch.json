@@ -11,7 +11,7 @@
     {
       "name": "mmt-client",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "http.server", "5500", "--directory", "client"],
+      "runtimeArgs": ["scripts/serve_client.py", "5500"],
       "port": 5500
     }
   ]

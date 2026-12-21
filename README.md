@@ -27,6 +27,67 @@ Chi tiết đầy đủ xem file `KeHoach_PhanCong_Nhom_KNN.docx`.
 
 ---
 
+## Kiến trúc hệ thống
+
+Hệ thống chia bốn tầng. Phần nặng nhất — tính ma trận tương đồng — chạy **một
+lần duy nhất lúc server khởi động** (khoảng 4 giây), nên mỗi yêu cầu gợi ý về
+sau chỉ là tra cứu trên ma trận có sẵn, mất vài mili-giây.
+
+```mermaid
+flowchart TB
+    subgraph L1["Tầng trình bày · client/ · cổng 5500"]
+        UI["Giao diện web — index.html + app.js<br/>3 tab: Phim · Tài liệu · Hàng mới"]
+    end
+
+    subgraph L2["Tầng ứng dụng · api/main.py · FastAPI · cổng 8000"]
+        EP["Lớp endpoint<br/>GET /recommend/movie · /document · /newitem<br/>POST /rating · POST /download<br/>GET /metrics · GET /users"]
+        ENG["ENGINES — nạp một lần lúc khởi động<br/>ma trận tương đồng giữ trong RAM"]
+    end
+
+    subgraph L3["Tầng thuật toán · src/"]
+        M1["rec_movie.py<br/>CF item-based &amp; user-based"]
+        M2["rec_document.py<br/>TF-IDF + Cosine · phản hồi ngầm"]
+        M3["rec_newitem.py<br/>Content-based + Hybrid switching"]
+        CORE["knn_core.py · similarity.py<br/>nhân KNN và các độ đo dùng chung"]
+    end
+
+    subgraph L4["Tầng dữ liệu"]
+        CSV[("data/raw/*.csv<br/>MovieLens · sản phẩm · tài liệu")]
+        DB[("data/mmt.db — SQLite<br/>truy cập qua src/db.py")]
+    end
+
+    UI -- "HTTP/JSON · CORS" --> EP
+    EP -- "tra cứu Top-N" --> ENG
+    ENG --> M1
+    ENG --> M2
+    ENG --> M3
+    M1 --> CORE
+    M2 --> CORE
+    M3 --> CORE
+    CSV -- "đọc lúc khởi động" --> ENG
+    EP <-- "ghi rating, lượt tải, log độ trễ<br/>đọc lịch sử và số liệu /metrics" --> DB
+```
+
+Hai đường đi vào tầng dữ liệu có vai trò khác nhau, dễ nhầm:
+
+* **CSV → ENGINES** là đường *huấn luyện*. Ba module gợi ý đọc thẳng
+  `data/raw/` lúc khởi động để dựng ma trận tương đồng.
+* **Endpoint ↔ SQLite** là đường *vận hành*. CSDL giữ người dùng, lịch sử
+  tương tác và nhật ký độ trễ; mỗi lượt chấm sao hay tải tài liệu đều ghi vào
+  đây, còn `/metrics` đọc ra để báo cáo.
+
+Nói cách khác, hiện tại engine **không** đọc dữ liệu huấn luyện từ SQLite. Muốn
+CSDL có đủ dữ liệu khớp với sơ đồ, nạp bằng:
+
+```bash
+python -m experiments.seed_data --db data/mmt.db --keep-logs
+```
+
+Lược đồ bảng xem `docs/schema.sql`, sơ đồ quan hệ thực thể xem
+`docs/figures/fig_erd_csdl.png`.
+
+---
+
 ## Cấu trúc dự án và quyền sở hữu file
 
 ```

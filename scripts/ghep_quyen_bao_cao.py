@@ -48,6 +48,7 @@ import re
 import shutil
 import sys
 from pathlib import Path
+from typing import Optional
 
 MMT_ROOT = Path(__file__).resolve().parent.parent
 if str(MMT_ROOT) not in sys.path:
@@ -59,6 +60,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH  # noqa: E402
 from docx.oxml import OxmlElement, parse_xml  # noqa: E402
 from docx.oxml.ns import nsdecls, qn  # noqa: E402
 from docx.shared import Cm, Pt  # noqa: E402
+from docx.text.paragraph import Paragraph  # noqa: E402
 
 from experiments.docx_utils import add_table, configure_document  # noqa: E402
 from scripts.noi_dung_bo_sung import (  # noqa: E402
@@ -66,13 +68,24 @@ from scripts.noi_dung_bo_sung import (  # noqa: E402
     BANG_KET_QUA_23_HEADER,
     BANG_KET_QUA_23_ROWS,
     BANG_KET_QUA_23_WIDTHS,
+    BANG_ENDPOINT_HEADER,
+    BANG_VI_DU_126_CAPTION,
+    BANG_VI_DU_126_HEADER,
+    BANG_VI_DU_126_ROWS,
+    BANG_VI_DU_126_WIDTHS,
+    BANG_ENDPOINT_ROWS,
     CAPTION_BANG,
     KET_QUA_23,
     MUC_244_DAU_NHAN,
     MUC_244_SO_CONG_THUC,
     SUA_GIONG_TIEN_DO,
+    SUA_MAU_THUAN,
     SUA_SO_LIEU_SAI,
+    TAI_LIEU_BO_SUNG,
     TIEU_MUC_RANH_GIOI,
+    VAN_PHONG_C1,
+    VI_DU_126,
+    VI_DU_126_TIEU_DE,
     dung_muc_244,
 )
 
@@ -268,8 +281,9 @@ SCREENSHOTS = [
      "hợp và độ tương đồng nội dung của từng tài liệu."),
     ("[HÌNH 2.5.3",
      "fig_ui_03_tab_hangmoi.png",
-     "Giao diện tab Gợi ý hàng mới (Content-based + Hybrid switching), nhãn "
-     "chiến lược item_cf_hybrid hiển thị ngay trên thẻ kết quả."),
+     "Giao diện tab Gợi ý hàng mới ở chế độ Content-based KNN thuần: hai mặt "
+     "hàng chưa có lịch sử mua (thẻ #3 và #6) vẫn được xếp hạng nhờ vector "
+     "đặc trưng nội dung, điểm dự đoán phân hóa theo độ tương đồng."),
     ("[HÌNH 2.5.4",
      "fig_ui_04_the_ket_qua.png",
      "Cấu trúc một thẻ kết quả: thứ hạng, thể loại, điểm dự đoán và khối giải "
@@ -403,6 +417,91 @@ def buoc1c_thay_so_do(doc: Document) -> str:
                 done.append("ERD (bo sung cho muc 2.1.3)")
 
     return "; ".join(done) if done else "khong co gi de thay"
+
+
+# ==========================================================================
+# BƯỚC 1c2 — nạp lại ảnh sơ đồ từ docs/figures vào quyển
+# ==========================================================================
+# Bước 1c chỉ chèn ảnh LẦN ĐẦU: lần chạy sau nó thấy sơ đồ ASCII không còn
+# nên bỏ qua. Vậy nên sửa ``scripts/ve_so_do.py`` rồi chạy lại cả hai script
+# vẫn ra quyển mang ảnh cũ. Bước này ghi đè thẳng phần ảnh (image part) mà
+# đoạn ảnh đang trỏ tới, nên quyển luôn mang đúng bản vẽ mới nhất.
+#
+# Nhận dạng ảnh qua CHÚ THÍCH ngay dưới nó chứ không qua số hiệu hình: số
+# hiệu bị bước 2 đánh lại nên không ổn định, còn phần chữ của chú thích thì
+# giữ nguyên.
+#
+# Phần tử thứ ba là chú thích MỚI (không kèm số hiệu) khi ảnh đổi nội dung
+# nên chú thích cũ không còn mô tả đúng ảnh nữa; để None thì giữ nguyên chú
+# thích. Phải sửa ở đây chứ không sửa bằng danh sách thay chuỗi, vì chuỗi
+# chú thích còn xuất hiện ở DANH MỤC HÌNH ẢNH và sẽ bị thay nhầm chỗ đó.
+_ANH_SO_DO: list[tuple[str, str, Optional[str]]] = [
+    ("Kiến trúc ba lớp client", "fig_kientruc_client_server.png", None),
+    ("Sơ đồ quan hệ thực thể", "fig_erd_csdl.png", None),
+    ("Giao diện tab Gợi ý hàng mới", "fig_ui_03_tab_hangmoi.png",
+     "Giao diện tab Gợi ý hàng mới ở chế độ Content-based KNN thuần: hai mặt "
+     "hàng chưa có lịch sử mua (thẻ #3 và #6) vẫn được xếp hạng nhờ vector "
+     "đặc trưng nội dung, điểm dự đoán phân hóa theo độ tương đồng."),
+]
+
+# Số hiệu đứng đầu chú thích ("Hình 2.7. ") — giữ lại khi thay phần chữ, vì
+# bước 2 mới là nơi đánh số.
+_SO_HIEU_HINH = re.compile(r"^(Hình\s+[\d.]+\.\s*)")
+
+
+def _phan_anh_cua_doan(doc: Document, p_el):
+    """Trả về image part mà đoạn ``p_el`` đang nhúng, hoặc None."""
+    blips = p_el.findall(".//" + qn("a:blip"))
+    if not blips:
+        return None
+    rid = blips[0].get(qn("r:embed"))
+    if not rid:
+        return None
+    return doc.part.related_parts.get(rid)
+
+
+def buoc1c2_nap_lai_anh(doc: Document) -> str:
+    """Ghi đè ảnh sơ đồ trong quyển bằng tệp PNG mới nhất ở docs/figures."""
+    fig_dir = DOCS / "figures"
+    ds = []
+    for khoa, ten_tep, chu_thich_moi in _ANH_SO_DO:
+        tep = fig_dir / ten_tep
+        if not tep.exists():
+            continue
+        # Chuỗi chú thích còn xuất hiện một lần nữa ở DANH MỤC HÌNH ẢNH đầu
+        # quyển, và dòng danh mục đó không có ảnh nào đứng trước. Nên phải
+        # duyệt mọi đoạn khớp và lấy đoạn đầu tiên THẬT SỰ có ảnh ngay trên.
+        part, p_caption = None, None
+        for p in doc.paragraphs:
+            if khoa not in p.text:
+                continue
+            truoc, buoc = p._p.getprevious(), 0
+            while truoc is not None and buoc < 3:
+                part = _phan_anh_cua_doan(doc, truoc)
+                if part is not None:
+                    break
+                truoc, buoc = truoc.getprevious(), buoc + 1
+            if part is not None:
+                p_caption = p
+                break
+        if part is None:
+            continue
+
+        if chu_thich_moi:
+            cu = p_caption.text.strip()
+            khop = _SO_HIEU_HINH.match(cu)
+            moi_day_du = (khop.group(1) if khop else "") + chu_thich_moi
+            if cu != moi_day_du:
+                _thay_trong_doan(p_caption, p_caption.text, moi_day_du)
+                ds.append(f"{ten_tep} (doi chu thich)")
+
+        moi = tep.read_bytes()
+        if part.blob == moi:
+            ds.append(f"{ten_tep} (anh da moi)")
+            continue
+        part._blob = moi
+        ds.append(f"{ten_tep} ({len(moi):,} bytes)")
+    return "; ".join(ds) if ds else "khong co anh nao de nap lai"
 
 
 # ==========================================================================
@@ -794,14 +893,244 @@ def buoc1h2_sua_so_lieu_sai(doc: Document) -> str:
     return _ap_dung_thay_the(doc, SUA_SO_LIEU_SAI)
 
 
+def buoc1h3_sua_mau_thuan(doc: Document) -> str:
+    """
+    Sửa các chỗ HAI MỤC của quyển nói ngược nhau.
+
+    Khác bước 1h2 (một câu sai so với mã nguồn): ở đây cả hai câu đều đọc
+    xuôi khi đứng riêng, chỉ lộ ra khi đặt cạnh nhau — số chiều TruncatedSVD
+    (1.3.5c và 2.6.6 nói 100, còn 2.4.3 và mã nguồn nói 50), thang trọng số
+    phản hồi ngầm, và trích dẫn [10] gán cho HNSW/FAISS/LSH trong khi [10]
+    là bài báo Cover & Hart 1967. Căn cứ từng cặp ghi ở noi_dung_bo_sung.py.
+    """
+    return _ap_dung_thay_the(doc, SUA_MAU_THUAN)
+
+
+# ==========================================================================
+# BƯỚC 1h4 — viết lại bảng endpoint ở mục 2.1.2 cho khớp api/main.py
+# ==========================================================================
+def _dat_chu_o(cell, text: str) -> None:
+    """
+    Ghi lại nội dung một ô bảng, giữ nguyên định dạng sẵn có của ô.
+
+    Ghi đè text của run đầu rồi xóa các run còn lại: cách này giữ được font,
+    cỡ chữ và căn lề mà bảng gốc đang dùng, nên ô sửa không lệch so với các
+    ô khác trong cùng bảng.
+    """
+    ps = cell.paragraphs
+    for thua in ps[1:]:
+        thua._p.getparent().remove(thua._p)
+    p = ps[0]
+    runs = list(p.runs)
+    if runs:
+        runs[0].text = text
+        for r in runs[1:]:
+            r._r.getparent().remove(r._r)
+    else:
+        _set_font(p.add_run(text), size=Pt(12))
+
+
+def buoc1h4_bang_endpoint(doc: Document) -> str:
+    """
+    Viết lại bảng đặc tả endpoint ở mục 2.1.2 cho khớp ``api/main.py``.
+
+    Bảng cũ liệt kê 5 endpoint và đều ghi kèm tiền tố ``/api``, trong khi
+    phần diễn giải ở mục 2.2.6 và 2.3.6 gọi tên ở dạng không tiền tố và còn
+    nhắc tới những endpoint không có trong bảng. Bảng mới lấy dạng không
+    tiền tố làm dạng chính (đúng dạng client gọi thật) và liệt kê đủ cả
+    endpoint hàng mới, ba endpoint theo tab lẫn nhóm endpoint trạng thái.
+
+    Chạy lại được nhiều lần: nếu bảng đã đúng thì bỏ qua.
+    """
+    bang = None
+    for t in doc.tables:
+        if t.rows and t.rows[0].cells[0].text.strip() == BANG_ENDPOINT_HEADER[0]:
+            bang = t
+            break
+    if bang is None:
+        return "khong tim thay bang endpoint — CAN SOAT TAY"
+
+    hien_co = [[c.text.strip() for c in r.cells] for r in bang.rows[1:]]
+    if hien_co == BANG_ENDPOINT_ROWS:
+        return "bang endpoint da dung tu truoc"
+
+    # Thêm / bớt dòng bằng cách nhân bản dòng cuối: dòng nhân bản mang theo
+    # nguyên định dạng (đường viền, nền, chiều rộng cột) của bảng gốc.
+    while len(bang.rows) - 1 < len(BANG_ENDPOINT_ROWS):
+        bang._tbl.append(copy.deepcopy(bang.rows[-1]._tr))
+    while len(bang.rows) - 1 > len(BANG_ENDPOINT_ROWS):
+        tr = bang.rows[-1]._tr
+        tr.getparent().remove(tr)
+
+    for row, gia_tri in zip(bang.rows[1:], BANG_ENDPOINT_ROWS):
+        for cell, text in zip(row.cells, gia_tri):
+            _dat_chu_o(cell, text)
+
+    return f"viet lai bang endpoint: {len(hien_co)} dong -> {len(BANG_ENDPOINT_ROWS)} dong"
+
+
+# ==========================================================================
+# BƯỚC 1h5 — bổ sung tài liệu tham khảo cho phần ANN
+# ==========================================================================
+def buoc1h5_tai_lieu_bo_sung(doc: Document) -> str:
+    """
+    Thêm hai nguồn ANN thật vào danh mục tài liệu tham khảo.
+
+    Mục 1.3.5c trước đây trích [10] (Cover & Hart, 1967) cho HNSW, FAISS và
+    LSH — ba kỹ thuật ra đời sau đó hơn bốn mươi năm. Bước 1h3 đã đổi trích
+    dẫn sang [15] và [16]; bước này thêm đúng hai mục đó vào cuối danh mục.
+
+    Chạy lại được nhiều lần: thấy [15] rồi thì bỏ qua.
+    """
+    moc = None
+    for p in doc.paragraphs:
+        text = p.text.strip()
+        if text.startswith("[15]"):
+            return "da co tu truoc"
+        if text.startswith("[14]"):
+            moc = p
+    if moc is None:
+        return "khong tim thay muc [14] — CAN SOAT TAY"
+
+    sau = moc._p
+    for dong in TAI_LIEU_BO_SUNG:
+        el = copy.deepcopy(moc._p)
+        p_moi = Paragraph(el, moc._parent)
+        runs = list(p_moi.runs)
+        if runs:
+            runs[0].text = dong
+            for r in runs[1:]:
+                r._r.getparent().remove(r._r)
+        else:
+            _set_font(p_moi.add_run(dong), size=Pt(13))
+        sau.addnext(el)
+        sau = el
+
+    return f"them {len(TAI_LIEU_BO_SUNG)} tai lieu tham khao"
+
+
+# ==========================================================================
+# BƯỚC 1h6 — bỏ ví dụ trùng lặp ở mục 1.2.6
+# ==========================================================================
+def buoc1h6_vi_du_126(doc: Document) -> str:
+    """
+    Thay ví dụ ở mục 1.2.6 bằng ví dụ phân lớp dùng khoảng cách Euclidean.
+
+    Mục 1.2.6 và mục 1.3.3c đang kể cùng một ví dụ hai lần: cùng ma trận
+    5 × 5, cùng User-based KNN, cùng Pearson khử trung bình, cùng k = 2.
+    Giữ bản ở 1.3.3c (đúng chỗ của nó, trong mục lọc cộng tác) và viết lại
+    1.2.6 thành ví dụ phân lớp — dạng nguyên bản của KNN, hợp với mục 1.2,
+    và minh họa thêm được KNN có trọng số lẫn ảnh hưởng của tham số k.
+
+    Chạy lại được nhiều lần: tiêu đề mới là dấu nhận biết đã sửa.
+    """
+    h126 = None
+    for p in doc.paragraphs:
+        text = p.text.strip()
+        if text.startswith("1.2.6."):
+            if text == VI_DU_126_TIEU_DE:
+                return "muc 1.2.6 da la vi du Euclidean (sua truoc do)"
+            h126 = p
+            break
+    if h126 is None:
+        return "khong tim thay muc 1.2.6 — CAN SOAT TAY"
+
+    ket = None
+    for p in doc.paragraphs:
+        if p.text.strip().startswith("1.3. "):
+            ket = p._p
+            break
+    if ket is None:
+        return "khong tim thay moc 1.3 de chan — bo qua"
+
+    bo, el = 0, h126._p.getnext()
+    while el is not None and el is not ket:
+        sau = el.getnext()
+        el.getparent().remove(el)
+        bo += 1
+        el = sau
+
+    _thay_trong_doan(h126, h126.text, VI_DU_126_TIEU_DE)
+    _chen_khoi(doc, h126._p, VI_DU_126,
+               (BANG_VI_DU_126_CAPTION, BANG_VI_DU_126_HEADER,
+                BANG_VI_DU_126_ROWS, BANG_VI_DU_126_WIDTHS))
+    return (f"bo {bo} phan tu cua vi du Pearson trung lap, "
+            f"chen vi du Euclidean ({len(VI_DU_126)} khoi)")
+
+
+# ==========================================================================
+# BƯỚC 1h7 — biên tập lại văn phong mục 1.1 – 1.2.5
+# ==========================================================================
+def _nhan_ban_doan(mau_el, text: str, sau_el):
+    """
+    Chèn một đoạn mới ngay sau ``sau_el``, lấy định dạng đoạn của ``mau_el``.
+
+    Nhân bản cả phần tử rồi xóa sạch run bên trong: cách này giữ nguyên
+    thuộc tính đoạn (căn lề, thụt dòng, giãn dòng) mà không mang theo chữ cũ
+    — nhân bản xong chỉ sửa run đầu thì những run còn lại sẽ sót lại.
+    """
+    el = copy.deepcopy(mau_el)
+    for r in el.findall(qn("w:r")):
+        el.remove(r)
+    _add_text(el, text)
+    sau_el.addnext(el)
+    return el
+
+
+def buoc1h7_van_phong_c1(doc: Document) -> str:
+    """
+    Tách đoạn và viết lại mục 1.1 – 1.2.5 cho đồng giọng với Chương 2.
+
+    Phần đầu Chương 1 mỗi tiểu mục gần như chỉ có một đoạn dài, bên trong là
+    danh sách khái niệm "(1)... (2)... (3)..." không nói vì sao; từ mục 1.3
+    trở đi thì câu ngắn, có số liệu thật và có dẫn về mã nguồn. Bước này
+    tách các đoạn dài đó ra và viết lại theo giọng của Chương 2, không thêm
+    ý nào không kiểm chứng được (căn cứ ghi ở noi_dung_bo_sung.py).
+
+    Chạy lại được nhiều lần: đoạn cũ thay xong thì không còn khớp nữa.
+    """
+    toan_van = "\n".join(p.text for p in doc.paragraphs)
+    doi, da_sua, con_sot = 0, 0, []
+
+    for cu, cac_doan in VAN_PHONG_C1:
+        dich = None
+        for p in doc.paragraphs:
+            if p.text.strip() == cu:
+                dich = p
+                break
+        if dich is None:
+            if cac_doan[0][:60] in toan_van:
+                da_sua += 1
+            else:
+                con_sot.append(cu[:34])
+            continue
+
+        _thay_trong_doan(dich, dich.text, cac_doan[0])
+        cursor = dich._p
+        for them in cac_doan[1:]:
+            cursor = _nhan_ban_doan(dich._p, them, cursor)
+        doi += 1
+
+    tong = len(VAN_PHONG_C1)
+    msg = f"viet lai {doi} doan, {da_sua} doan da sua truoc do (tong {tong})"
+    if con_sot:
+        msg += f" · CAN SOAT TAY {len(con_sot)} doan: {'; '.join(con_sot)}"
+    return msg
+
+
 def _ap_dung_thay_the(doc: Document, danh_sach: list) -> str:
     """Áp dụng một danh sách (cụm cũ, cụm mới) lên cả đoạn văn và ô bảng."""
     toan_van = "\n".join(
         [p.text for p in doc.paragraphs]
         + [c.text for t in doc.tables for row in t.rows for c in row.cells]
     )
-    doi, da_sua, con_sot = 0, 0, []
+    doi, da_sua, con_sot, lap = 0, 0, [], []
     for cu, moi in danh_sach:
+        # Cụm cũ nằm trong cụm mới thì mỗi lần chạy lại sẽ thay thêm một
+        # lần nữa — lỗi chỉ lộ ra sau vài lần chạy, nên chặn ngay ở đây.
+        if cu in moi:
+            lap.append(cu[:34])
+            continue
         xong = False
         for p in doc.paragraphs:
             if cu in p.text and _thay_trong_doan(p, cu, moi):
@@ -826,7 +1155,10 @@ def _ap_dung_thay_the(doc: Document, danh_sach: list) -> str:
                 break
         if xong:
             continue
-        if moi in toan_van:
+        # So bằng ĐOẠN ĐẦU của cụm mới chứ không bằng cả cụm: có những cụm
+        # được một danh sách sau đó sửa tiếp (bước 1h3 viết lại một câu mà
+        # bước 1h2 vừa tạo ra), nên so cả cụm sẽ báo nhầm "cần soát tay".
+        if moi[:60] in toan_van:
             da_sua += 1          # lần chạy trước đã thay rồi
         else:
             con_sot.append(cu[:34])
@@ -835,6 +1167,9 @@ def _ap_dung_thay_the(doc: Document, danh_sach: list) -> str:
     msg = f"viet lai {doi} cum, {da_sua} cum da sua truoc do (tong {tong})"
     if con_sot:
         msg += f" · CAN SOAT TAY {len(con_sot)} cum: {'; '.join(con_sot)}"
+    if lap:
+        msg += (f" · BO QUA {len(lap)} cum tu lap (cum cu nam trong cum moi): "
+                f"{'; '.join(lap)}")
     return msg
 
 
@@ -1478,6 +1813,9 @@ def main() -> None:
     print("\n[1c] Thay so do ASCII bang anh ve")
     print("    " + buoc1c_thay_so_do(doc))
 
+    print("\n[1c2] Nap lai anh so do tu docs/figures")
+    print("    " + buoc1c2_nap_lai_anh(doc))
+
     print("\n[1d] Chep muc 2.3 day du tu ban cua Hung")
     print("    " + buoc1d_chep_muc_23(doc))
 
@@ -1501,6 +1839,21 @@ def main() -> None:
 
     print("\n[1h2] Sua so lieu sai so voi ma nguon")
     print("    " + buoc1h2_sua_so_lieu_sai(doc))
+
+    print("\n[1h3] Sua cac diem hai muc noi nguoc nhau")
+    print("    " + buoc1h3_sua_mau_thuan(doc))
+
+    print("\n[1h4] Viet lai bang endpoint cho khop api/main.py")
+    print("    " + buoc1h4_bang_endpoint(doc))
+
+    print("\n[1h5] Bo sung tai lieu tham khao cho phan ANN")
+    print("    " + buoc1h5_tai_lieu_bo_sung(doc))
+
+    print("\n[1h6] Bo vi du trung lap o muc 1.2.6")
+    print("    " + buoc1h6_vi_du_126(doc))
+
+    print("\n[1h7] Bien tap van phong muc 1.1 - 1.2.5")
+    print("    " + buoc1h7_van_phong_c1(doc))
 
     print("\n[2a] Sua cau dan toi hinh/bang theo so moi")
     print("    " + buoc2a_sua_tham_chieu(doc, _tinh_so_moi(doc)))

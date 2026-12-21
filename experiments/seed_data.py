@@ -9,6 +9,7 @@ Creates ``MMT/data/sample_mmt.db`` using ``MMT/docs/schema.sql`` and loads:
 
 from __future__ import annotations
 
+import argparse
 import json
 import sqlite3
 from pathlib import Path
@@ -27,16 +28,51 @@ def _extract_year(title: str) -> int | None:
     return None
 
 
-def seed_database(db_path: Path = DEFAULT_DB_PATH, max_movie_ratings: int | None = None) -> dict[str, int]:
-    """Initialize SQLite schema and populate all tables with sample/clean data."""
-    if db_path.exists():
-        db_path.unlink()
+# Các bảng dữ liệu nghiệp vụ, xếp con trước cha để xóa không vướng khóa ngoại.
+DATA_TABLES = (
+    "movie_ratings",
+    "product_interactions",
+    "document_interactions",
+    "movies",
+    "products",
+    "documents",
+    "users",
+)
+
+
+def seed_database(
+    db_path: Path = DEFAULT_DB_PATH,
+    max_movie_ratings: int | None = None,
+    fresh: bool = True,
+) -> dict[str, int]:
+    """Initialize SQLite schema and populate all tables with sample/clean data.
+
+    ``fresh=True`` (mặc định) xóa hẳn file .db rồi dựng lại từ đầu — dùng cho
+    ``data/sample_mmt.db`` và cho test.
+
+    ``fresh=False`` giữ nguyên file đang có: chỉ dọn bảy bảng dữ liệu rồi nạp
+    lại, KHÔNG đụng vào ``recommendation_logs``. Dùng khi nạp vào CSDL mà
+    server đang chạy (``data/mmt.db``), để nhật ký độ trễ tích lũy trong các
+    buổi demo trước không bị mất.
+    """
     db_path.parent.mkdir(parents=True, exist_ok=True)
+    if fresh and db_path.exists():
+        db_path.unlink()
 
     schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
     conn = sqlite3.connect(db_path)
     try:
         conn.executescript(schema_sql)
+        if not fresh:
+            # Khóa ngoại đang tắt (mặc định của sqlite3), nên xóa theo thứ tự
+            # con trước cha là đủ an toàn.
+            for tbl in DATA_TABLES:
+                conn.execute(f"DELETE FROM {tbl}")
+            conn.execute(
+                "DELETE FROM sqlite_sequence WHERE name IN (%s)"
+                % ",".join("?" * len(DATA_TABLES)),
+                DATA_TABLES,
+            )
 
         # 1. Load MovieLens
         movies_df = pd.read_csv(RAW_DIR / "ml-latest-small" / "movies.csv")
@@ -170,15 +206,18 @@ def seed_database(db_path: Path = DEFAULT_DB_PATH, max_movie_ratings: int | None
         )
 
         # 4. Seed initial recommendation logs
-        conn.executemany(
-            """INSERT INTO recommendation_logs (
-                domain, query_mode, target_id, algorithm, top_k, result_ids, latency_ms
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            [
-                ("product", "recommend_users", 461, "content_knn_item_to_user", 10, json.dumps([237, 213, 366]), 4.2),
-                ("product", "recommend_items", 1, "hybrid_switching_knn", 10, json.dumps([61, 117, 122]), 6.8),
-            ],
-        )
+        # Chỉ thêm ở chế độ dựng mới. Khi nạp đè lên CSDL đang dùng thì nhật ký
+        # thật của server có giá trị hơn hai dòng mẫu này.
+        if fresh:
+            conn.executemany(
+                """INSERT INTO recommendation_logs (
+                    domain, query_mode, target_id, algorithm, top_k, result_ids, latency_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                [
+                    ("product", "recommend_users", 461, "content_knn_item_to_user", 10, json.dumps([237, 213, 366]), 4.2),
+                    ("product", "recommend_items", 1, "hybrid_switching_knn", 10, json.dumps([61, 117, 122]), 6.8),
+                ],
+            )
 
         conn.commit()
 
@@ -200,8 +239,34 @@ def seed_database(db_path: Path = DEFAULT_DB_PATH, max_movie_ratings: int | None
 
 
 def main() -> None:
-    counts = seed_database()
-    print(f"Seeded SQLite database at {DEFAULT_DB_PATH}:")
+    parser = argparse.ArgumentParser(
+        description="Nap du lieu tu data/raw vao SQLite theo docs/schema.sql.",
+    )
+    parser.add_argument(
+        "--db",
+        type=Path,
+        default=DEFAULT_DB_PATH,
+        help=f"Duong dan file .db (mac dinh: {DEFAULT_DB_PATH})",
+    )
+    parser.add_argument(
+        "--keep-logs",
+        action="store_true",
+        help="Giu nguyen file .db va bang recommendation_logs, chi nap lai cac bang du lieu.",
+    )
+    parser.add_argument(
+        "--max-movie-ratings",
+        type=int,
+        default=None,
+        help="Chi nap N dong rating dau tien (de chay thu cho nhanh).",
+    )
+    args = parser.parse_args()
+
+    counts = seed_database(
+        db_path=args.db,
+        max_movie_ratings=args.max_movie_ratings,
+        fresh=not args.keep_logs,
+    )
+    print(f"Seeded SQLite database at {args.db}:")
     print(json.dumps(counts, indent=2))
 
 
